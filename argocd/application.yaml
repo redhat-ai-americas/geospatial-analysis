@@ -6,8 +6,8 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/maladroitcat/geospatial-analysis.git
-    targetRevision: main
+    repoURL: https://github.com/redhat-ai-americas/geospatial-analysis.git
+    targetRevision: rag-demo
     path: chart/cpl-coverage
     helm:
       valueFiles:

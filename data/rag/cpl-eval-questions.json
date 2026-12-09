@@ -1,0 +1,56 @@
+[
+  {
+    "question": "How many census tracts are represented in my data?",
+    "correct_answers": [
+      "There are 869 census tracts in the Chicago Public Library dataset."
+    ],
+    "correct_answer_document_ids": [
+      "census_demos.html"
+    ]
+  },
+  {
+    "question": "What are the hours of operation for the Albany Park branch of the Chicago Public Library?",
+    "correct_answers": [
+      "Mon. & Wed., 10-6; Tues. & Thurs., Noon-8; Fri. & Sat., 9-5; Sun., 1-5"
+    ],
+    "correct_answer_document_ids": [
+      "branches.html"
+    ]
+  },
+  {
+    "question": "What is the address and phone number of the Altgeld branch?",
+    "correct_answers": [
+      "955 E. 131st Street, Chicago, IL 60827, phone (312) 747-3270"
+    ],
+    "correct_answer_document_ids": [
+      "branches.html"
+    ]
+  },
+  {
+    "question": "Which CPL branch is located at 5055 S. Archer Ave.?",
+    "correct_answers": [
+      "Archer Heights"
+    ],
+    "correct_answer_document_ids": [
+      "branches.html"
+    ]
+  },
+  {
+    "question": "What is the total population of Census Tract 7404 in Cook County?",
+    "correct_answers": [
+      "4738"
+    ],
+    "correct_answer_document_ids": [
+      "census_demos.html"
+    ]
+  },
+  {
+    "question": "What is the phone number for the Austin-Irving branch?",
+    "correct_answers": [
+      "(312) 744-6222"
+    ],
+    "correct_answer_document_ids": [
+      "branches.html"
+    ]
+  }
+]

@@ -1,0 +1,193 @@
+{{- if .Values.ragDemo.gemma.enabled }}
+# The demo's generation model: RedHatAI/gemma-4-26B-A4B-it-FP8 served by vLLM
+# on a GPU node, wired into MaaS through an ExternalProvider fronted by a
+# TLS-terminating nginx proxy.
+#
+# Chain: MaaS gateway -> Service/DestinationRule gemma-vllm (created by the
+# ExternalProvider reconciler) -> gemma-tls-proxy (nginx, service-ca cert)
+# -> gemma predictor (plain in-cluster http).
+#
+# Manual step after first deploy: the ExternalProvider reconciler generates
+# the gemma-vllm DestinationRule without skipping TLS verification, which
+# fails against the proxy's service-ca cert. Patch it (see README).
+---
+apiVersion: serving.kserve.io/v1alpha1
+kind: ServingRuntime
+metadata:
+  name: redhataigemma-4-26b-a4b-it-fp8
+  annotations:
+    opendatahub.io/kserve-runtime: vllm
+    prometheus.io/path: /metrics
+    prometheus.io/port: "8080"
+    argocd.argoproj.io/sync-wave: "45"
+spec:
+  multiModel: false
+  supportedModelFormats:
+    - name: vLLM
+      autoSelect: true
+  containers:
+    - name: kserve-container
+      image: {{ .Values.ragDemo.gemma.servingRuntime.image }}
+      command:
+        - python
+        - -m
+        - vllm.entrypoints.openai.api_server
+      args:
+        - --port=8080
+        - --model=/mnt/models
+        # KServe template variable, kept literal for the runtime to expand.
+        - --served-model-name={{ "{{.Name}}" }}
+      env:
+        - name: HF_HOME
+          value: /tmp/hf_home
+      ports:
+        - containerPort: 8080
+          protocol: TCP
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: gemma-provider-auth
+  annotations:
+    argocd.argoproj.io/sync-wave: "45"
+type: Opaque
+stringData:
+  # In-cluster MaaS providers don't check the key; the ExternalProvider
+  # schema still requires one.
+  api-key: not-required-in-cluster
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gemma-tls-proxy-conf
+  annotations:
+    argocd.argoproj.io/sync-wave: "45"
+data:
+  default.conf: |
+    server {
+        listen 8443 ssl;
+        ssl_certificate     /etc/nginx/certs/tls.crt;
+        ssl_certificate_key /etc/nginx/certs/tls.key;
+        location / {
+            proxy_pass http://redhataigemma-4-26b-a4b-it-fp8-predictor.{{ .Values.namespace }}.svc.cluster.local;
+            proxy_set_header Host redhataigemma-4-26b-a4b-it-fp8-predictor.{{ .Values.namespace }}.svc.cluster.local;
+            proxy_http_version 1.1;
+        }
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gemma-tls-proxy
+  annotations:
+    # The service-ca operator generates the gemma-tls-proxy-cert secret with
+    # a cert valid for gemma-tls-proxy.<ns>.svc (signed by the cluster
+    # signer) -- nothing to manage by hand.
+    service.beta.openshift.io/serving-cert-secret-name: gemma-tls-proxy-cert
+    argocd.argoproj.io/sync-wave: "45"
+spec:
+  ports:
+    - port: 8443
+      targetPort: 8443
+  selector:
+    app: gemma-tls-proxy
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gemma-tls-proxy
+  annotations:
+    argocd.argoproj.io/sync-wave: "45"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gemma-tls-proxy
+  template:
+    metadata:
+      labels:
+        app: gemma-tls-proxy
+    spec:
+      containers:
+        - name: nginx
+          image: nginxinc/nginx-unprivileged:1.27-alpine
+          ports:
+            - containerPort: 8443
+          volumeMounts:
+            - name: conf
+              mountPath: /etc/nginx/conf.d
+            - name: certs
+              mountPath: /etc/nginx/certs
+      volumes:
+        - name: conf
+          configMap:
+            name: gemma-tls-proxy-conf
+        - name: certs
+          secret:
+            secretName: gemma-tls-proxy-cert
+---
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: redhataigemma-4-26b-a4b-it-fp8
+  labels:
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/genai-asset: "true"
+  annotations:
+    modelFormat: vLLM
+    opendatahub.io/model-type: generative
+    openshift.io/display-name: RedHatAI/gemma-4-26B-A4B-it-FP8-dynamic
+    security.opendatahub.io/enable-auth: "false"
+    serving.kserve.io/deploymentMode: Standard
+    # MaaS UI start/stop knob; false = running. Set "true" (or scale the
+    # predictor) to release the GPU when not demoing.
+    serving.kserve.io/stop: "false"
+    argocd.argoproj.io/sync-wave: "46"
+spec:
+  predictor:
+    minReplicas: 1
+    maxReplicas: 1
+    timeout: 30
+    automountServiceAccountToken: false
+    deploymentStrategy:
+      type: RollingUpdate
+    model:
+      modelFormat:
+        name: vLLM
+      name: ""
+      runtime: redhataigemma-4-26b-a4b-it-fp8
+      protocolVersion: v2
+      storageUri: {{ .Values.ragDemo.gemma.storageUri }}
+      args:
+        - --enable-auto-tool-choice
+        - --tool-call-parser=gemma4
+      resources:
+        requests:
+          cpu: "4"
+          memory: 8Gi
+          nvidia.com/gpu: "1"
+        limits:
+          cpu: "4"
+          memory: 8Gi
+          nvidia.com/gpu: "1"
+    tolerations:
+      - effect: NoSchedule
+        key: nvidia.com/gpu
+        operator: Exists
+---
+# Registers gemma as a MaaS external provider. The reconciler creates the
+# gemma-vllm Service + DestinationRule pointing at the TLS proxy.
+apiVersion: inference.opendatahub.io/v1alpha1
+kind: ExternalProvider
+metadata:
+  name: gemma-vllm
+  annotations:
+    argocd.argoproj.io/sync-wave: "46"
+spec:
+  provider: openai
+  endpoint: gemma-tls-proxy.{{ .Values.namespace }}.svc.cluster.local
+  auth:
+    type: apikey
+    secretRef:
+      name: gemma-provider-auth
+{{- end }}

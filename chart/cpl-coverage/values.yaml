@@ -1,8 +1,10 @@
 namespace: cpl-coverage
 
+# The seed image BuildConfig and the Feast repo clone from this URL, so it
+# must point at a repo/branch that actually contains this chart's data/.
 git:
-  repoURL: https://github.com/maladroitcat/geospatial-analysis.git
-  ref: geospatial_demo
+  repoURL: https://github.com/redhat-ai-americas/geospatial-analysis.git
+  ref: rag-demo
 
 s3:
   bucketName: cpl-coverage-data
@@ -57,3 +59,34 @@ mlflow:
 secrets:
   mapboxToken: "pk.eyJ1IjoiYWJieXJleW5vbGRzODgiLCJhIjoiY2xqZXBiZzB6MjlzZjNlc2NqNm5ycnZuaSJ9.WrtemsZEU3cK8U-LZUDf7Q"
   censusApiKey: ""
+
+# --- RAG demo layer -----------------------------------------------------------
+# Everything the AutoRAG demo needs beyond the core project: the OGX GenAI
+# playground (llama-stack config + pgvector vector DB), its dashboard
+# connections, the seeded RAG corpus, and the gemma LLM served through MaaS.
+# Requires the RHOAI GenAI playground (OGX) operator; the gemma pieces
+# additionally need the MaaS/llmisvc components and a GPU node.
+ragDemo:
+  enabled: true
+  pgvector:
+    # Internal-only vector DB password; override per cluster if desired.
+    password: "98492f6dc249f8a1e01473114715e899"
+    storage: 5Gi
+  ogx:
+    # 8 CPUs is required: the embedding models index the demo corpus inline
+    # and 2 CPUs (the operator default) cannot keep up with the optimizer's
+    # request rate.
+    resources:
+      requests:
+        cpu: 250m
+        memory: 500Mi
+      limits:
+        cpu: "8"
+        memory: 12Gi
+  gemma:
+    enabled: true
+    # The InferenceService stays Pending until a GPU node is Ready; the vLLM
+    # runtime downloads the weights on first schedule (~30 min).
+    servingRuntime:
+      image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:fd9540f3882b9aae5f862eba6c295d0e9c6b43f8c17b27b179481bfa330bfbc1
+    storageUri: oci://registry.redhat.io/rhai/modelcar-redhatai-gemma-4-26b-a4b-it-fp8-dynamic:3.0

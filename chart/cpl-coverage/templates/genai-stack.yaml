@@ -1,0 +1,154 @@
+{{- if .Values.ragDemo.enabled }}
+# Vector database backing the OGX playground's pgvector vector_io provider.
+# The init script (mounted into the image's postgresql-start dir) enables the
+# pgvector extension on first boot.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: genai-pgvector-init
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "44"
+data:
+  enable-pgvector.sh: |-
+    #!/bin/bash
+    psql -U postgres -d "${POSTGRESQL_DATABASE}" -c "CREATE EXTENSION IF NOT EXISTS vector;"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: genai-pgvector-credentials
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "44"
+type: Opaque
+stringData:
+  password: {{ .Values.ragDemo.pgvector.password | quote }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: genai-pgvector-storage
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "44"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.ragDemo.pgvector.storage }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: genai-pgvector
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+    app: genai-pgvector
+    gen-ai.opendatahub.io/pgvector: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "44"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: genai-pgvector
+      gen-ai.opendatahub.io/pgvector: "true"
+  template:
+    metadata:
+      labels:
+        app: genai-pgvector
+        gen-ai.opendatahub.io/pgvector: "true"
+    spec:
+      containers:
+        - name: postgresql
+          image: registry.redhat.io/rhel9/postgresql-16
+          imagePullPolicy: Always
+          env:
+            - name: POSTGRESQL_DATABASE
+              value: vectordb
+            - name: POSTGRESQL_USER
+              value: vectoruser
+            - name: POSTGRESQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  key: password
+                  name: genai-pgvector-credentials
+          ports:
+            - containerPort: 5432
+              protocol: TCP
+          livenessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - vectoruser
+                - -d
+                - vectordb
+            failureThreshold: 3
+            periodSeconds: 20
+            successThreshold: 1
+            timeoutSeconds: 1
+          readinessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - vectoruser
+                - -d
+                - vectordb
+            failureThreshold: 3
+            periodSeconds: 10
+            successThreshold: 1
+            timeoutSeconds: 1
+          volumeMounts:
+            - name: pgdata
+              mountPath: /var/lib/pgsql/data
+            - name: init-scripts
+              mountPath: /opt/app-root/src/postgresql-start
+      volumes:
+        - name: pgdata
+          persistentVolumeClaim:
+            claimName: genai-pgvector-storage
+        - name: init-scripts
+          configMap:
+            name: genai-pgvector-init
+            defaultMode: 493
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: genai-pgvector
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "44"
+spec:
+  ports:
+    - port: 5432
+      targetPort: 5432
+  selector:
+    app: genai-pgvector
+    gen-ai.opendatahub.io/pgvector: "true"
+---
+# OGX (GenAI playground) llama-stack configuration. The vllm provider talks
+# straight to the gemma predictor (plain in-cluster http); vector_io goes to
+# pgvector above. Loaded by the OGXServer CR via overrideConfig.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: llama-stack-config
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "44"
+data:
+  config.yaml: |-
+    {{- /* The stored config targets the predictor in the cpl-coverage
+       namespace; rewrite that one host if the chart is installed elsewhere. */}}
+    {{ .Files.Get "files/llama-stack-config.yaml" | replace "cpl-coverage" .Values.namespace | trim | nindent 4 }}
+{{- end }}

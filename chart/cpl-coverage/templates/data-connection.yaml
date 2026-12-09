@@ -65,6 +65,36 @@ spec:
                 AWS_DEFAULT_REGION: us-east-1
               EOSECRET
               echo "Data connection cpl-s3 created."
+
+              # Second connection for the AutoRAG demo: plain HTTP against the
+              # fully-qualified internal host. Two hard-won details:
+              #   - HTTP (not HTTPS): the AutoRAG UI's artifact fetches break
+              #     on the NooBaa TLS chain.
+              #   - The 5-label FQDN (...svc.cluster.local, not ...svc): the
+              #     AutoRAG BFF only treats 5-label names as in-cluster and
+              #     rejects 3-label hosts.
+              cat <<EOSECRET2 | oc apply -f -
+              apiVersion: v1
+              kind: Secret
+              metadata:
+                name: cpl-s3-http
+                labels:
+                  opendatahub.io/dashboard: "true"
+                  opendatahub.io/managed: "true"
+                annotations:
+                  opendatahub.io/connection-type: s3
+                  opendatahub.io/connection-type-protocol: s3
+                  openshift.io/display-name: CPL DATA RAG DEMO
+              type: Opaque
+              data:
+                AWS_ACCESS_KEY_ID: ${ACCESS_KEY}
+                AWS_SECRET_ACCESS_KEY: ${SECRET_KEY}
+              stringData:
+                AWS_S3_ENDPOINT: http://s3.openshift-storage.svc.cluster.local:80
+                AWS_S3_BUCKET: {{ .Values.s3.bucketName }}
+                AWS_DEFAULT_REGION: us-east-1
+              EOSECRET2
+              echo "Data connection cpl-s3-http created."
 ---
 apiVersion: v1
 kind: ServiceAccount

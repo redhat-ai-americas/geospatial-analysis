@@ -1,0 +1,17 @@
+{{- if .Values.ragDemo.enabled }}
+# Dashboard connection pointing the AutoRAG wizard's chat model at the OGX
+# playground. The API key is the placeholder the playground accepts.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ogx-connection
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+    gen-ai.opendatahub.io/connection: ogx
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+type: Opaque
+stringData:
+  OGX_CLIENT_API_KEY: fake
+  OGX_CLIENT_BASE_URL: http://lsd-genai-playground-service.{{ .Values.namespace }}.svc.cluster.local:8321
+{{- end }}

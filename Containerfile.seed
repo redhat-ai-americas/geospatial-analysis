@@ -1,2 +1,3 @@
 FROM public.ecr.aws/aws-cli/aws-cli:latest
 COPY data/raw/ /data/raw/
+COPY data/rag/ /data/rag/

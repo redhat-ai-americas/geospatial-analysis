@@ -34,6 +34,27 @@ spec:
                 --no-verify-ssl \
                 s3 sync /data/raw/ s3://{{ .Values.s3.bucketName }}/raw/
               echo "Seed complete."
+
+              {{- if .Values.ragDemo.enabled }}
+              # RAG demo corpus for AutoRAG: two context documents under
+              # context/ and the evaluation set at the bucket root.
+              if [ -d /data/rag ]; then
+                if aws --endpoint-url https://${BUCKET_HOST}:${BUCKET_PORT} \
+                     --no-verify-ssl \
+                     s3 ls s3://{{ .Values.s3.bucketName }}/context/ >/dev/null 2>&1; then
+                  echo "RAG context already seeded, skipping."
+                else
+                  echo "Seeding RAG corpus to s3://{{ .Values.s3.bucketName }}/context/ ..."
+                  aws --endpoint-url https://${BUCKET_HOST}:${BUCKET_PORT} \
+                    --no-verify-ssl \
+                    s3 sync /data/rag/context/ s3://{{ .Values.s3.bucketName }}/context/
+                  aws --endpoint-url https://${BUCKET_HOST}:${BUCKET_PORT} \
+                    --no-verify-ssl \
+                    s3 cp /data/rag/cpl-eval-questions.json s3://{{ .Values.s3.bucketName }}/cpl-eval-questions.json
+                  echo "RAG seed complete."
+                fi
+              fi
+              {{- end }}
           env:
             - name: AWS_ACCESS_KEY_ID
               valueFrom:
