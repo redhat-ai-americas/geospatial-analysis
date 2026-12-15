@@ -1,0 +1,22 @@
+# Module 2.5 — priority-tier stage dressing.
+# Same model as the "demo" subscription but at priority 50 (tier-gap numbering
+# 100/50/0/-10) and scoped to group "cpl-premium", which does not exist — so
+# this subscription is Active but grants nothing to anyone until you
+# deliberately add yourself to that group. Safe to apply and forget; it is
+# etcd-durable and survives sandbox restarts.
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSSubscription
+metadata:
+  name: demo-premium
+  namespace: models-as-a-service
+spec:
+  modelRefs:
+    - name: gemma-4-26b-a4b-it-fp8
+      namespace: cpl-coverage
+      tokenRateLimits:
+        - limit: 20000
+          window: 1m
+  owner:
+    groups:
+      - name: cpl-premium
+  priority: 50
