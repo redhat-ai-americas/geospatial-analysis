@@ -111,6 +111,7 @@ oc -n redhat-ods-applications rollout restart deploy/evalhub
 | 401 | key expired/revoked | re-mint in the MaaS gateway, update `cpl-agent-maas` + `evalhub-secret` |
 | 429 | quota (dev key: 10k tokens/min) | wait ~60 s, retry |
 | 503 | model route cold/down | check the InferenceService / gateway route, retry |
+| 500 `cluster_not_found` | gateway lost the model upstream (usually the gemma wiring) | see `gemma-maas.yaml` header — 443 port on `svc/gemma-tls-proxy` + charted DestinationRule; ArgoCD selfHeal re-asserts in minutes |
 
 ## War stories (good demo material)
 

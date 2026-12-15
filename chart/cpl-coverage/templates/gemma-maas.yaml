@@ -3,13 +3,21 @@
 # on a GPU node, wired into MaaS through an ExternalProvider fronted by a
 # TLS-terminating nginx proxy.
 #
-# Chain: MaaS gateway -> Service/DestinationRule gemma-vllm (created by the
-# ExternalProvider reconciler) -> gemma-tls-proxy (nginx, service-ca cert)
-# -> gemma predictor (plain in-cluster http).
+# Chain: MaaS gateway -> (ExternalProvider reconciler's ServiceEntry/HTTPRoute)
+# -> Service gemma-vllm (ExternalName) -> gemma-tls-proxy (nginx, service-ca
+# cert) -> gemma predictor (plain in-cluster http).
 #
-# Manual step after first deploy: the ExternalProvider reconciler generates
-# the gemma-vllm DestinationRule without skipping TLS verification, which
-# fails against the proxy's service-ca cert. Patch it (see README).
+# Two reconciler interactions to know about:
+# - The reconciler wires everything on port 443, so the Service below also
+#   exposes 443 -> the nginx 8443 listener. Removing that port breaks the
+#   gateway with 500 "cluster_not_found".
+# - The reconciler keeps rewriting the gemma-vllm DestinationRule WITHOUT
+#   skipping TLS verification, which fails against the proxy's service-ca
+#   cert (503 "CERTIFICATE_VERIFY_FAILED"). The DestinationRule below is
+#   charted with insecureSkipVerify: true so ArgoCD selfHeal re-asserts it
+#   within minutes of any reconciler rewrite. Acceptable for an in-cluster
+#   pod-to-pod hop; the alternative (trusting the service-ca in the gateway
+#   namespace) would need a secret mount on a controller-managed gateway.
 ---
 apiVersion: serving.kserve.io/v1alpha1
 kind: ServingRuntime
@@ -87,7 +95,13 @@ metadata:
     argocd.argoproj.io/sync-wave: "45"
 spec:
   ports:
-    - port: 8443
+    # 443 is what the ExternalProvider reconciler's ServiceEntry/HTTPRoute
+    # chain dials; 8443 is nginx's TLS listener. Both must stay.
+    - name: https-443
+      port: 443
+      targetPort: 8443
+    - name: https-8443
+      port: 8443
       targetPort: 8443
   selector:
     app: gemma-tls-proxy
@@ -113,11 +127,19 @@ spec:
           image: nginxinc/nginx-unprivileged:1.27-alpine
           ports:
             - containerPort: 8443
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
           volumeMounts:
             - name: conf
               mountPath: /etc/nginx/conf.d
             - name: certs
               mountPath: /etc/nginx/certs
+              readOnly: true
       volumes:
         - name: conf
           configMap:
@@ -190,4 +212,21 @@ spec:
     type: apikey
     secretRef:
       name: gemma-provider-auth
+---
+# Chart-owned copy of the DestinationRule the ExternalProvider reconciler
+# generates. It gets rewritten without insecureSkipVerify on every provider
+# reconcile; this copy lets ArgoCD selfHeal restore it. Keep the spec in sync
+# with what the reconciler generates (host + tls SIMPLE) plus the flag.
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: gemma-vllm
+  annotations:
+    argocd.argoproj.io/sync-wave: "47"
+spec:
+  host: gemma-tls-proxy.{{ .Values.namespace }}.svc.cluster.local
+  trafficPolicy:
+    tls:
+      mode: SIMPLE
+      insecureSkipVerify: true
 {{- end }}
