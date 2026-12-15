@@ -27,6 +27,11 @@ spec:
                 cp /agentfiles/$f /opt/app-root/src/$f
                 echo "Seeded $f"
               done
+              mkdir -p /opt/app-root/src/eval
+              for f in eval_README.md eval_04_agent_llm_judge_eval.ipynb eval_04_ragas_eval.ipynb; do
+                cp /agentfiles/$f /opt/app-root/src/eval/${f#eval_}
+                echo "Seeded eval/${f#eval_}"
+              done
           volumeMounts:
             - name: agent-files
               mountPath: /agentfiles
@@ -62,6 +67,25 @@ spec:
               value: https://maas-gateway-route-openshift-ingress.apps.ocp.rz2jl.sandbox3347.opentlc.com/v1
             - name: MAAS_MODEL
               value: gemma-4-26b-a4b-it-fp8
+            # eval notebooks: retrieval (pgvector) + embeddings (OGX, nomic —
+            # the model the corpus was ingested with)
+            - name: OGX_URL
+              value: http://lsd-genai-playground-service.cpl-coverage.svc.cluster.local:8321
+            - name: OGX_EMBED_MODEL
+              value: sentence-transformers/nomic-ai/nomic-embed-text-v1.5
+            - name: PGVECTOR_HOST
+              value: genai-pgvector.cpl-coverage.svc.cluster.local
+            - name: PGVECTOR_DB
+              value: vectordb
+            - name: PGVECTOR_USER
+              value: vectoruser
+            - name: PGVECTOR_TABLE
+              value: vs_vs_c6c7e834_c952_4b1d_89e7_77a0f2e64ef4
+            - name: PGVECTOR_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: genai-pgvector-credentials
+                  key: password
           envFrom:
             - secretRef:
                 name: cpl-agent-maas

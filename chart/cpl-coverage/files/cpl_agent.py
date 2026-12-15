@@ -173,8 +173,8 @@ def list_tools():
         print("* %s — %s" % (t["name"], desc))
 
 
-def ask(question, verbose=True):
-    """Ask the agent one question; returns the final answer text."""
+def _run_agent(question, verbose=True):
+    """Core agent loop; returns (answer, tools_called)."""
     api_key = os.environ.get("MAAS_API_KEY", "")
     if not api_key:
         raise RuntimeError(
@@ -190,6 +190,7 @@ def ask(question, verbose=True):
     mcp = MCPClient()
     mcp.connect()
     tools = mcp.tools()
+    tools_called = []
     catalog = "\n".join("- %s: %s" % (t["name"], (t.get("description") or "").strip())
                         for t in tools)
     messages = [{"role": "system", "content": SYSTEM.format(tools=catalog)},
@@ -220,9 +221,10 @@ def ask(question, verbose=True):
             if kind == "final" or kind is None:
                 answer = payload if isinstance(payload, str) else reply
                 root.set_outputs({"answer": answer[:2000]})
-                return answer
+                return (payload if isinstance(payload, str) else reply), tools_called
 
             name, args = payload
+            tools_called.append(name)
             with mlflow.start_span(name="tool:%s" % name) as span:
                 span.set_inputs(args)
                 try:
@@ -235,4 +237,16 @@ def ask(question, verbose=True):
 
         answer = "(agent hit the %d-step limit — check the MLflow trace)" % MAX_STEPS
         root.set_outputs({"answer": answer})
-        return answer
+        return answer, tools_called
+
+
+def ask(question, verbose=True):
+    """Ask the agent one question; returns the final answer text."""
+    return _run_agent(question, verbose)[0]
+
+
+def ask_detailed(question, verbose=True):
+    """Like ask(), but returns {"answer": ..., "tools_called": [...]} —
+    used by the evaluation notebooks to score tool-call correctness."""
+    answer, tools = _run_agent(question, verbose)
+    return {"answer": answer, "tools_called": tools}

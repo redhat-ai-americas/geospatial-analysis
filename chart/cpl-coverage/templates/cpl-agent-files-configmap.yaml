@@ -17,3 +17,9 @@ data:
     {{ .Files.Get "files/cpl_agent_demo.ipynb" | nindent 4 }}
   MAAS_DEMO.md: |-
     {{ .Files.Get "files/MAAS_DEMO.md" | nindent 4 }}
+  eval_README.md: |-
+    {{ .Files.Get "files/eval_README.md" | nindent 4 }}
+  eval_04_agent_llm_judge_eval.ipynb: |-
+    {{ .Files.Get "files/eval_04_agent_llm_judge_eval.ipynb" | nindent 4 }}
+  eval_04_ragas_eval.ipynb: |-
+    {{ .Files.Get "files/eval_04_ragas_eval.ipynb" | nindent 4 }}

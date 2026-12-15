@@ -135,6 +135,36 @@ spec:
     app: genai-pgvector
     gen-ai.opendatahub.io/pgvector: "true"
 ---
+# Ingress isolation for pgvector: only two clients need SQL access — the OGX
+# playground and the cpl-agent workbench (eval notebooks query the corpus).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: genai-pgvector
+  labels:
+    gen-ai.opendatahub.io/pgvector: "true"
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "44"
+spec:
+  podSelector:
+    matchLabels:
+      app: genai-pgvector
+      gen-ai.opendatahub.io/pgvector: "true"
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: lsd-genai-playground
+        - podSelector:
+            matchLabels:
+              notebook-name: cpl-agent
+      ports:
+        - port: 5432
+          protocol: TCP
+---
 # OGX (GenAI playground) llama-stack configuration. The vllm provider talks
 # straight to the gemma predictor (plain in-cluster http); vector_io goes to
 # pgvector above. Loaded by the OGXServer CR via overrideConfig.
