@@ -1,7 +1,11 @@
-# eval/ — continuous evaluation notebooks
+# eval/ — model + agent evaluation kit
 
-Workshop 4.3 equivalents, geospatial edition. Run order: judge eval first
-(no extra setup beyond the MaaS key), then RAGAS.
+Self-standing evaluation kit, geospatial edition. Two paths: notebooks in the
+workbench (this folder), and the dashboard Evaluations tab (EvalHub) driven
+end-to-end from the UI. Run order doesn't matter; the UI path needs the
+one-time setup in "Cluster state" below.
+
+## Notebooks (workbench `eval/`)
 
 | notebook | what it does | results land in |
 |---|---|---|
@@ -17,3 +21,103 @@ Prerequisites:
 Quota note: the dev key allows 10k tokens/min. A full judge or RAGAS run
 makes ~20–30 small LLM calls — if you see 429s, wait a minute and re-run
 the cell.
+
+## Dashboard Evaluations tab (EvalHub)
+
+One-shot IFEval-style benchmark of the served gemma model through the MaaS
+gateway, created entirely in the UI:
+
+1. **Provider**: `LM Evaluation Harness (NLTK-ready)` — NOT the stock
+   `LM Evaluation Harness`. The NLTK-ready clone's entrypoint unpacks the
+   `punkt_tab` tokenizer data that Red Hat's `odh-ta-lmes-job-rhel9` image is
+   missing; with the stock provider every run finishes all inference and then
+   crashes in scoring.
+2. **Benchmark**: `Instruction Following Evaluation (IFEval)` — NOT
+   `Precise instruction adherence` (that's the `leaderboard_ifeval` variant).
+   Each provider lists both, so read carefully.
+3. Everything else: project `cpl-coverage`, secret `evalhub-secret`, MaaS
+   endpoint `https://maas-gateway-route-openshift-ingress.apps.ocp.rz2jl.sandbox3347.opentlc.com/v1`,
+   model `gemma-4-26b-a4b-it-fp8`, MLflow experiment `cpl-agent-eval`,
+   parameters `{"tokenizer": "google/gemma-4-26B-A4B-it", "backend": "chat", "num_examples": 50}`.
+
+~10 minutes for 50 examples (~11 s/request, no gateway throttling). The UI
+card goes Pending → running (live progress) → **Completed with score**
+(overall 0.18 for this model; prompt-level strict/loose 0.18, inst-level
+0.30/0.33). The full metric set lands as an MLflow run in experiment
+`cpl-agent-eval`, workspace `cpl-coverage`.
+
+## What the chart manages vs. what stays live-only
+
+Charted (templates/): the tenant RBAC mirror (`evalhub-tenant-rbac.yaml`),
+the NLTK-ready provider catalog clone (`evalhub-provider-punkt.yaml`), the
+event-delivery NetworkPolicy (`evalhub-networkpolicy.yaml`), and the
+`eval-enable` sync hook (TrustyAI component + `disableLMEval: false`).
+
+Live-only, apply after a cluster rebuild — no secrets ever go to git:
+
+```sh
+# 1. EvalHub CR wiring (created by the TrustyAI operator / UI). The /mlflow
+#    prefix is mandatory - the app is mounted there; bare host 404s.
+oc -n redhat-ods-applications patch evalhub evalhub --type merge -p \
+  '{"spec":{"env":[{"name":"MLFLOW_TRACKING_URI","value":"https://mlflow.redhat-ods-applications.svc.cluster.local:8443/mlflow"},{"name":"MLFLOW_WORKSPACE","value":"cpl-coverage"}]}}'
+
+# 2. MaaS key for the UI (never committed; connection is validated in the UI).
+oc -n cpl-coverage create secret generic evalhub-secret \
+  --from-literal=api-key="$MAAS_API_KEY"
+oc -n cpl-coverage label secret evalhub-secret opendatahub.io/dashboard=true
+
+# 3. Registry pull credential for the job ServiceAccount (chart creates the SA
+#    but not the secret). Copy the operator-namespace original:
+oc -n redhat-ods-applications get secret \
+  evalhub-redhat-ods-applications-job-dockercfg -o yaml \
+  | sed 's/namespace: redhat-ods-applications/namespace: cpl-coverage/' \
+  | oc apply -f -
+
+# 4. Project the NLTK-ready provider into the evalhub server. The operator
+#    enforces its own projection, so it must be paused first. If it ever runs
+#    again, redo this whole step.
+oc -n redhat-ods-applications scale deploy trustyai-service-operator-controller-manager --replicas=0
+oc -n redhat-ods-applications patch deploy evalhub --type=json -p "$(
+  oc -n redhat-ods-applications get deploy evalhub -o json | python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+i=[n for n,v in enumerate(d['spec']['template']['spec']['volumes']) if v['name']=='evalhub-providers'][0]
+print(json.dumps([{'op':'add','path':f'/spec/template/spec/volumes/{i}/projected/sources/-',
+  'value':{'configMap':{'name':'evalhub-provider-lm-evaluation-harness-punkt'}}}]))")"
+oc -n redhat-ods-applications rollout restart deploy/evalhub
+```
+
+### Demo-day gotchas
+
+- **Never restart the evalhub server casually.** Its sqlite database lives on
+  the container filesystem: a pod restart wipes every job record (the UI
+  forgets runs entirely; MLflow keeps the results). The provider projection
+  from step 4 also reverts if the TrustyAI operator is ever scaled back up.
+- **Stale UI cards are cosmetic.** The run list keeps a frozen "Pending"
+  card from before the NetworkPolicy fix, and completed k8s jobs self-delete
+  after 1 h (TTL) — the UI card and the MLflow run are the durable records.
+- **MLflow RBAC decisions are cached 300 s** (`MLFLOW_K8S_AUTH_CACHE_TTL_SECONDS`)
+  after an evalhub server restart. If RBAC was just fixed, wait out the cache
+  (or restart `deploy/mlflow` to flush — safe, sqlite on a PVC).
+- Cross-namespace pods must use the in-cluster MLflow URL
+  (`https://mlflow.redhat-ods-applications.svc.cluster.local:8443/mlflow`),
+  not the browser route.
+
+## MaaS key cheatsheet
+
+| status | meaning | fix |
+|---|---|---|
+| 200 | working | — |
+| 401 | key expired/revoked | re-mint in the MaaS gateway, update `cpl-agent-maas` + `evalhub-secret` |
+| 429 | quota (dev key: 10k tokens/min) | wait ~60 s, retry |
+| 503 | model route cold/down | check the InferenceService / gateway route, retry |
+
+## War stories (good demo material)
+
+- Red Hat's LMES job image ships without the NLTK `punkt_tab` data IFEval
+  needs for scoring: 50/50 requests succeed, then scoring dies. Fixed by the
+  cloned provider's wrapped entrypoint (~0.1 s, idempotent).
+- The TrustyAI operator's namespace-wide NetworkPolicy silently blackholed
+  every job→server event delivery: runs completed and scored in MLflow while
+  the UI showed Pending forever. Fixed with the additive tenant-allow policy
+  in the chart.

@@ -1,0 +1,31 @@
+{{- if .Values.eval.enabled }}
+# The TrustyAI operator installs a namespace-wide NetworkPolicy in the operator
+# namespace that only admits ingress from ODH-labeled namespaces and the
+# OpenShift router. UI traffic rides the router, but eval job sidecars in
+# tenant namespaces POST their status/results events straight at the evalhub
+# Service on :8443 - without this policy those deliveries blackhole and every
+# run is stuck "Pending" in the UI regardless of its score (the MLflow record
+# is unaffected). Additive on purpose: the operator's own policy is untouched.
+# New tenant namespaces need an extra entry under ingress[0].from.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: evalhub-allow-eval-tenants
+  namespace: {{ .Values.eval.evalhubNamespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: cpl-coverage
+    ports:
+    - port: 8443
+      protocol: TCP
+  podSelector:
+    matchLabels:
+      app: eval-hub
+  policyTypes:
+  - Ingress
+{{- end }}

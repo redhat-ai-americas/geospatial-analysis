@@ -1,0 +1,215 @@
+{{- if .Values.eval.enabled }}
+# Tenant-side state for the dashboard Evaluations tab (EvalHub). The TrustyAI
+# operator binds its server roles only in its own namespace, so every grant
+# the evaluation jobs need is mirrored here. Two identities are involved:
+#   evalhub-service (operator namespace)      - the EvalHub server: validates
+#     the tenant, creates/watches job objects, reads job pod logs, talks MLflow.
+#   evalhub-redhat-ods-applications-job here   - what job pods run as: reports
+#     status/results events and logs to MLflow directly.
+# The job SA's dockercfg pull secret is deliberately NOT charted (it is a
+# registry credential) - files/eval_README.md documents the one-line copy.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: evalhub-service-ca
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+data:
+  service-ca.crt: |
+    -----BEGIN CERTIFICATE-----
+    MIIDUTCCAjmgAwIBAgIINMfHTcNwBOEwDQYJKoZIhvcNAQELBQAwNjE0MDIGA1UE
+    Awwrb3BlbnNoaWZ0LXNlcnZpY2Utc2VydmluZy1zaWduZXJAMTc5NDUwNzcwMjAe
+    Fw0yNjExMTIxODIxNDFaFw0yOTAxMTAxODIxNDJaMDYxNDAyBgNVBAMMK29wZW5z
+    aGlmdC1zZXJ2aWNlLXNlcnZpbmctc2lnbmVyQDE3OTQ1MDc3MDIwggEiMA0GCSqG
+    SIb3DQEBAQUAA4IBDwAwggEKAoIBAQDB5RFD0A2xEWfYEhbLxXCIGzOacI51ZEQJ
+    n4jR6qmIQnvSGrhjXo9j/IXlmqJ6hW12et8bj2M5fNC/cDPFUfErz0AooKJsFrWi
+    /145ZkwOq3SBy8FrDJOUJcl6uaQpVw/0vKevi0O9p3gAPGfMVWtxyi00Y3XXpxBN
+    gTPxlPc2kG/TZRp2boICfxVCS43pF+Fjw8lYBwQUvu5eZoasmRfLx2qX+H0lq571
+    DdsolkM7Wo+Od0k7paherdtjEE3vtWthNnTei99l8C0uk9ES21ILUYF/AjSTbKQx
+    AW/ca0altHdjqS1oksuo/cxF3bHHH8ryd9962yW76IR8zbM0sPDLAgMBAAGjYzBh
+    MA4GA1UdDwEB/wQEAwICpDAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBRZVxmp
+    zQWFzoMCkNbKqph1FCckWTAfBgNVHSMEGDAWgBRZVxmpzQWFzoMCkNbKqph1FCck
+    WTANBgkqhkiG9w0BAQsFAAOCAQEAQ1brEcc73Rt4hRDYeXKfgWxN3b6jyr3MCzj+
+    p2e072i6814nEZnQf9htM8O1GlB1EDrQmwW60m/pxuXLdS2Rpx6nG7b1GF5l8tCC
+    fU+XB25gG/lhYAmGiWP9cH2H9oSGcjQyniDsxM0z226apiKKi7hCWLEMWDFPHX8N
+    4kEm7Be3EqkwKmwyRl5U+OxUy3i5KpkknlM3MXZqbmoFMNzD+AOErJpn3H63XOUl
+    v76s+M6s/agtIvUpea/vv3xjABkM0gsBMWP9B/po4Mu/wfeeXLxZ10CUoC+pD1yn
+    YBFS8nG/+SANGH26vaw8UbhSuJxhO89aSDbWriZu1omVtWBb2w==
+    -----END CERTIFICATE-----
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: evalhub-redhat-ods-applications-job
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+imagePullSecrets:
+- name: evalhub-redhat-ods-applications-job-dockercfg
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: evalhub-service-pod-logs-role
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - ''
+  resources:
+  - pods/log
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: evalhub-job-access-role
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+rules:
+- apiGroups:
+  - trustyai.opendatahub.io
+  resources:
+  - status-events
+  verbs:
+  - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: evalhub-mlflow-access
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: trustyai-service-operator-evalhub-mlflow-access
+subjects:
+- kind: ServiceAccount
+  name: evalhub-service
+  namespace: redhat-ods-applications
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: evalhub-mlflow-integration
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: mlflow-operator-mlflow-integration
+subjects:
+- kind: ServiceAccount
+  name: evalhub-service
+  namespace: redhat-ods-applications
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: evalhub-job-config
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: trustyai-service-operator-evalhub-job-config
+subjects:
+- kind: ServiceAccount
+  name: evalhub-service
+  namespace: redhat-ods-applications
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: evalhub-jobs-writer
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: trustyai-service-operator-evalhub-jobs-writer
+subjects:
+- kind: ServiceAccount
+  name: evalhub-service
+  namespace: redhat-ods-applications
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: evalhub-model-secret
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: trustyai-service-operator-evalhub-model-secret
+subjects:
+- kind: ServiceAccount
+  name: evalhub-service
+  namespace: redhat-ods-applications
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: evalhub-pod-logs
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: evalhub-service-pod-logs-role
+subjects:
+- kind: ServiceAccount
+  name: evalhub-service
+  namespace: redhat-ods-applications
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: evalhub-job-access
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: evalhub-job-access-role
+subjects:
+- kind: ServiceAccount
+  name: evalhub-redhat-ods-applications-job
+  namespace: {{ .Values.namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: evalhub-mlflow-jobs-access
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: trustyai-service-operator-evalhub-mlflow-jobs-access
+subjects:
+- kind: ServiceAccount
+  name: evalhub-redhat-ods-applications-job
+  namespace: {{ .Values.namespace }}
+{{- end }}

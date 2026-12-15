@@ -90,3 +90,16 @@ ragDemo:
     servingRuntime:
       image: registry.redhat.io/rhaii/vllm-cuda-rhel9@sha256:fd9540f3882b9aae5f862eba6c295d0e9c6b43f8c17b27b179481bfa330bfbc1
     storageUri: oci://registry.redhat.io/rhai/modelcar-redhatai-gemma-4-26b-a4b-it-fp8-dynamic:3.0
+
+# --- Evaluation layer (dashboard Evaluations tab / EvalHub) -------------------
+# Turns on the Evaluations tab and charts the tenant-side state the eval jobs
+# need: the RBAC mirror for the EvalHub server + job identities, the NLTK-ready
+# provider catalog clone, and the NetworkPolicy that lets job sidecars deliver
+# events to the evalhub server. The provider catalog and the network policy
+# live in the operator namespace (evalhubNamespace); everything else is here.
+# What stays OUT of the chart on purpose: the EvalHub CR and its env (operator
+# reconciliation semantics), the evalhub-secret (API key), and the job SA's
+# dockercfg (registry credential) - files/eval_README.md has those steps.
+eval:
+  enabled: true
+  evalhubNamespace: redhat-ods-applications

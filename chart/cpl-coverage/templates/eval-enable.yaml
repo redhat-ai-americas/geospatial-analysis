@@ -1,0 +1,99 @@
+{{- if .Values.eval.enabled }}
+# Platform switches the evaluation layer needs, applied the same way the
+# enable-components job does its work: a Sync hook with the cluster-facing
+# RBAC scoped to the two objects it touches (the DSC for the TrustyAI
+# operator, and the dashboard config for the Evaluations tab).
+#
+# 1. TrustyAI operator: the EvalHub CRD (evalhubs.trustyai.opendatahub.io)
+#    only exists once the component is Managed. Waiting for the CRD here
+#    matters on a fresh cluster - later waves (and the provider catalog in
+#    evalhub-provider-punkt.yaml) assume the EvalHub machinery exists.
+# 2. Evaluations tab: the dashboard gates it behind disableLMEval. A merge
+#    patch sets only that key and leaves every other dashboard setting as is.
+#
+# Runs after the platform enable-components job (wave 10); the RBAC reuses
+# that job's ServiceAccount, so this file only adds the dashboard-facing
+# role. Idempotent on every sync by design.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "cpl-coverage.name" . }}-eval-dashboard
+  namespace: {{ .Values.eval.evalhubNamespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["opendatahub.io"]
+    resources: ["odhdashboardconfigs"]
+    resourceNames: ["odh-dashboard-config"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "cpl-coverage.name" . }}-eval-dashboard
+  namespace: {{ .Values.eval.evalhubNamespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "cpl-coverage.name" . }}-eval-dashboard
+subjects:
+  - kind: ServiceAccount
+    name: component-enabler
+    namespace: {{ .Values.namespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "cpl-coverage.name" . }}-eval-enable
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "15"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        {{- include "cpl-coverage.labels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: component-enabler
+      containers:
+        - name: eval-enable
+          image: image-registry.openshift-image-registry.svc:5000/openshift/cli:latest
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+
+              CURRENT=$(oc get datasciencecluster default-dsc \
+                -o jsonpath='{.spec.components.trustyai.managementState}')
+              if [ "$CURRENT" != "Managed" ]; then
+                oc patch datasciencecluster default-dsc --type merge \
+                  -p '{"spec":{"components":{"trustyai":{"managementState":"Managed"}}}}'
+                echo "TrustyAI enabled."
+              else
+                echo "TrustyAI already enabled."
+              fi
+              for i in $(seq 1 60); do
+                if oc get crd evalhubs.trustyai.opendatahub.io >/dev/null 2>&1; then
+                  oc wait --for=condition=Established \
+                    crd/evalhubs.trustyai.opendatahub.io --timeout=120s
+                  break
+                fi
+                echo "Waiting for EvalHub CRD... ($i/60)"
+                sleep 10
+              done
+
+              oc patch odhdashboardconfig odh-dashboard-config \
+                -n {{ .Values.eval.evalhubNamespace }} --type merge \
+                -p '{"spec":{"dashboardConfig":{"disableLMEval":false}}}'
+              echo "Evaluations tab enabled."
+{{- end }}
