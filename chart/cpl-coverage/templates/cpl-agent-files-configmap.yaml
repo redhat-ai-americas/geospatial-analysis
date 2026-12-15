@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cpl-agent-files
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+data:
+  cpl_agent.py: |-
+    {{ .Files.Get "files/cpl_agent.py" | nindent 4 }}
+  requirements.txt: |-
+    {{ .Files.Get "files/cpl-agent-requirements.txt" | nindent 4 }}
+  README.md: |-
+    {{ .Files.Get "files/cpl-agent-README.md" | nindent 4 }}
+  cpl_agent_demo.ipynb: |-
+    {{ .Files.Get "files/cpl_agent_demo.ipynb" | nindent 4 }}

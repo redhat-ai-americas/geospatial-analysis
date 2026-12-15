@@ -1,0 +1,91 @@
+apiVersion: kubeflow.org/v1
+kind: Notebook
+metadata:
+  name: cpl-agent
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/odh-managed: "true"
+  annotations:
+    opendatahub.io/image-display-name: Code Server (Python 3.12)
+    notebooks.opendatahub.io/inject-auth: "true"
+    opendatahub.io/mlflow-instance: {{ .Values.mlflow.instanceName | quote }}
+    openshift.io/display-name: cpl-agent
+    argocd.argoproj.io/sync-wave: "40"
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: copy-agent-files
+          image: registry.access.redhat.com/ubi9/python-312
+          command:
+            - /bin/bash
+            - -c
+            - |
+              for f in cpl_agent.py requirements.txt README.md cpl_agent_demo.ipynb; do
+                if ! cmp -s /agentfiles/$f /opt/app-root/src/$f; then
+                  cp /agentfiles/$f /opt/app-root/src/
+                  echo "Updated $f"
+                else
+                  echo "$f unchanged, skipping."
+                fi
+              done
+          volumeMounts:
+            - name: agent-files
+              mountPath: /agentfiles
+            - name: workspace
+              mountPath: /opt/app-root/src
+      containers:
+        - name: cpl-agent
+          # code-server workbench image (VS Code UI, Python 3.12); nginx fronts
+          # code-server on 8888, so no jupyter args — only NB_PREFIX matters.
+          image: image-registry.openshift-image-registry.svc:5000/redhat-ods-applications/code-server-notebook:2025.2
+          resources:
+            requests:
+              cpu: "500m"
+              memory: 2Gi
+            limits:
+              cpu: "2"
+              memory: 4Gi
+          ports:
+            - containerPort: 8888
+              name: notebook-port
+              protocol: TCP
+          env:
+            - name: NB_PREFIX
+              value: /notebook/{{ .Values.namespace }}/cpl-agent
+            - name: MCP_URL
+              value: http://cpl-coverage.cpl-coverage.svc.cluster.local:8000/mcp
+            - name: MAAS_BASE_URL
+              value: https://maas-gateway-route-openshift-ingress.apps.ocp.rz2jl.sandbox3347.opentlc.com/v1
+            - name: MAAS_MODEL
+              value: gemma-4-26b-a4b-it-fp8
+          envFrom:
+            - secretRef:
+                name: cpl-agent-maas
+                optional: true
+          volumeMounts:
+            - name: workspace
+              mountPath: /opt/app-root/src
+      volumes:
+        - name: workspace
+          persistentVolumeClaim:
+            claimName: cpl-agent-pvc
+        - name: agent-files
+          configMap:
+            name: cpl-agent-files
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cpl-agent-pvc
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "35"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
