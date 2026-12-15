@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Module 2.5 — walk the MaaS object model for this cluster (narration aid)
+# Walk the MaaS object model for this cluster (narration aid)
 set -euo pipefail
 
 echo "1) AITenant (binds the tenant to a gateway):"

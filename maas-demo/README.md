@@ -1,8 +1,7 @@
-# MaaS demo kit — workshop modules 2.4 & 2.5
+# MaaS demo kit — gemma through the MaaS gateway
 
-Consume the in-cluster gemma model through the MaaS gateway and govern it live
-with subscriptions and quotas. Maps to the Fed Aura workshop modules
-2.4 (Models as a Service) and 2.5 (MaaS Configuration).
+Consume the in-cluster gemma model through the MaaS gateway and govern it
+live with subscriptions, quotas, and priority tiers.
 
 ## Prerequisites
 
@@ -36,11 +35,11 @@ the Dec 9→15 sandbox restart untouched. Only the scripts in this dir are new.
 
 ## Run of show
 
-### 2.4 — access through MaaS
+### Access through the MaaS gateway
 
 ```bash
 export MAAS_TOKEN=sk-oai-...
-./demo-2.4-maas-access.sh
+./demo-maas-access.sh
 ```
 
 - beat 1 (no key) → **401**: the gateway enforces.
@@ -49,11 +48,11 @@ export MAAS_TOKEN=sk-oai-...
 Optional UI beat: add a connection in the GenAI Playground — base URL = the
 gateway URL, API key = your `sk-oai-…` — and chat through MaaS in the UI.
 
-### 2.5 — configuration as live policy
+### Governance as live policy
 
 ```bash
-./show-maas-chain.sh        # walk the object model (the "slide walk")
-./demo-2.5-quota-flip.sh    # 10 000→50 tokens/min, burst, 429s, auto-restore
+./show-maas-chain.sh      # walk the object model (the "slide walk")
+./demo-quota-flip.sh      # 10 000→50 tokens/min, burst, 429s, auto-restore
 ```
 
 Tier priority (optional): apply the inert premium subscription and show both
@@ -74,7 +73,7 @@ yourself to it.
 |---|---|
 | 401 | no/bad key — enforcement layer working |
 | 503 | key + subscription OK, gemma down → spin up the GPU |
-| 429 | over quota — that's the 2.5 beat working |
+| 429 | over quota — the governance beat working |
 | 200 | full chain healthy |
 
 ## Notes

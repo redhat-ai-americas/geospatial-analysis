@@ -1,4 +1,4 @@
-# Module 2.5 — priority-tier stage dressing.
+# Priority-tier stage dressing.
 # Same model as the "demo" subscription but at priority 50 (tier-gap numbering
 # 100/50/0/-10) and scoped to group "cpl-premium", which does not exist — so
 # this subscription is Active but grants nothing to anyone until you

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Module 2.5 — token quota as live policy:
+# Token quota as live policy:
 #   10 000 tokens/min → 50 tokens/min → burst → count 429s → auto-restore
-# Usage: export MAAS_TOKEN=sk-oai-... && ./demo-2.5-quota-flip.sh
+# Usage: export MAAS_TOKEN=sk-oai-... && ./demo-quota-flip.sh
 set -euo pipefail
 
 : "${MAAS_TOKEN:?export MAAS_TOKEN=<sk-oai-… key from GenAI Studio → API keys> first}"

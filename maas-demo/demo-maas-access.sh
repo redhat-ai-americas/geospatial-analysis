@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Module 2.4 — consume gemma through the MaaS gateway
-# Usage: export MAAS_TOKEN=sk-oai-... && ./demo-2.4-maas-access.sh
+# Consume gemma through the MaaS gateway
+# Usage: export MAAS_TOKEN=sk-oai-... && ./demo-maas-access.sh
 set -euo pipefail
 
 : "${MAAS_TOKEN:?export MAAS_TOKEN=<sk-oai-… key from GenAI Studio → API keys> first}"
