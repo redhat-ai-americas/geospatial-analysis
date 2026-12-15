@@ -23,7 +23,7 @@ spec:
             - -c
             - |
               # ubi9-minimal has no cmp/diff — always copy (idempotent, tiny files)
-              for f in cpl_agent.py requirements.txt README.md cpl_agent_demo.ipynb; do
+              for f in cpl_agent.py requirements.txt README.md cpl_agent_demo.ipynb MAAS_DEMO.md; do
                 cp /agentfiles/$f /opt/app-root/src/$f
                 echo "Seeded $f"
               done

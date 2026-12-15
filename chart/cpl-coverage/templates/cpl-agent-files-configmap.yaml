@@ -15,3 +15,5 @@ data:
     {{ .Files.Get "files/cpl-agent-README.md" | nindent 4 }}
   cpl_agent_demo.ipynb: |-
     {{ .Files.Get "files/cpl_agent_demo.ipynb" | nindent 4 }}
+  MAAS_DEMO.md: |-
+    {{ .Files.Get "files/MAAS_DEMO.md" | nindent 4 }}
