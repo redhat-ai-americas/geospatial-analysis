@@ -1,9 +1,11 @@
-# Priority-tier stage dressing.
+# Priority-tier dressing.
 # Same model as the "demo" subscription but at priority 50 (tier-gap numbering
-# 100/50/0/-10) and scoped to group "cpl-premium", which does not exist — so
-# this subscription is Active but grants nothing to anyone until you
-# deliberately add yourself to that group. Safe to apply and forget; it is
-# etcd-durable and survives sandbox restarts.
+# 100/50/0/-10) and scoped to the RHOAI admin group "rhods-admins". The group
+# currently has no members, so the tier is inert until you add yourself:
+#   oc adm groups add-users rhods-admins $(oc whoami)
+# at which point your requests ride priority 50 with a 20 000 tokens/min limit.
+# Subjects need BOTH a matching subscription and a matching auth policy —
+# pair with demo-premium-authpolicy.yaml.
 apiVersion: maas.opendatahub.io/v1alpha1
 kind: MaaSSubscription
 metadata:
@@ -18,5 +20,5 @@ spec:
           window: 1m
   owner:
     groups:
-      - name: cpl-premium
+      - name: rhods-admins
   priority: 50

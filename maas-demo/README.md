@@ -52,20 +52,24 @@ gateway URL, API key = your `sk-oai-…` — and chat through MaaS in the UI.
 
 ```bash
 ./show-maas-chain.sh      # walk the object model (the "slide walk")
-./demo-quota-flip.sh      # 10 000→50 tokens/min, burst, 429s, auto-restore
+./demo-quota-flip.sh      # both subscriptions →50 tokens/min, burst, 429s, auto-restore
 ```
 
-Tier priority (optional): apply the inert premium subscription and show both
-side by side:
+Tier priority: show both subscriptions side by side:
 
 ```bash
-oc apply -f demo-premium-subscription.yaml
 oc -n models-as-a-service get maassubscriptions
 ```
 
-It grants the same model at **priority 50** to group `cpl-premium` — a group
-that doesn't exist — so nothing changes for anyone until you deliberately add
-yourself to it.
+`demo-premium` grants the same model at **priority 50** (20 000 tokens/min) to
+the RHOAI admin group `rhods-admins`, paired with `demo-premium-policy`. The
+group currently has no members, so the tier is inert until you add yourself:
+
+    oc adm groups add-users rhods-admins $(oc whoami)
+
+With membership, requests are expected to ride the highest-priority matching
+subscription — that's the tier story. The quota flip patches both tiers, so
+the 429 beat works either way.
 
 ## Status cheatsheet
 

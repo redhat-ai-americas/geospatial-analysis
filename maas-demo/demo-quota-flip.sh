@@ -1,36 +1,42 @@
 #!/usr/bin/env bash
 # Token quota as live policy:
-#   10 000 tokens/min → 50 tokens/min → burst → count 429s → auto-restore
+#   flip BOTH subscriptions to 50 tokens/min → burst → count 429s → auto-restore
+# (both, so the beat works regardless of which tier governs the caller)
 # Usage: export MAAS_TOKEN=sk-oai-... && ./demo-quota-flip.sh
 set -euo pipefail
 
 : "${MAAS_TOKEN:?export MAAS_TOKEN=<sk-oai-… key from GenAI Studio → API keys> first}"
 
-SUB=demo
 NS=models-as-a-service
 MODEL=gemma-4-26b-a4b-it-fp8
+SUBS="demo demo-premium"
 
 MAAS_ROUTE="https://$(oc get route maas-gateway-route -n openshift-ingress -o jsonpath='{.spec.host}')"
 URL="$MAAS_ROUTE/v1/chat/completions"
 
+declare -A ORIG
+for sub in $SUBS; do
+  ORIG[$sub]="$(oc -n "$NS" get maassubscription "$sub" -o jsonpath='{.spec.modelRefs}')"
+done
 restore() {
-  oc -n "$NS" patch maassubscription "$SUB" --type=merge \
-    -p "{\"spec\":{\"modelRefs\":${ORIG_MODELREFS}}}" >/dev/null \
-    && echo "— subscription restored to original limits"
+  local sub
+  for sub in $SUBS; do
+    oc -n "$NS" patch maassubscription "$sub" --type=merge \
+      -p "{\"spec\":{\"modelRefs\":${ORIG[$sub]}}}" >/dev/null \
+      && echo "— restored $sub to original limits" \
+      || echo "  WARN: restore of $sub failed — run: oc -n $NS get maassubscription $sub -o yaml"
+  done
 }
-ORIG_MODELREFS="$(oc -n "$NS" get maassubscription "$SUB" -o jsonpath='{.spec.modelRefs}')"
 trap restore EXIT
 
-echo "— current limits: $(oc -n "$NS" get maassubscription "$SUB" \
-  -o jsonpath='{.spec.modelRefs[0].tokenRateLimits[0].limit}')/min"
-echo
-
-echo "— patching quota to 50 tokens/min (policy is data — no redeploy)"
-oc -n "$NS" patch maassubscription "$SUB" --type=merge \
-  -p '{"spec":{"modelRefs":[{"name":"'"$MODEL"'","namespace":"cpl-coverage","tokenRateLimits":[{"limit":50,"window":"1m"}]}]}}' >/dev/null
+for sub in $SUBS; do
+  echo "— $sub: $(oc -n "$NS" get maassubscription "$sub" \
+    -o jsonpath='{.spec.modelRefs[0].tokenRateLimits[0].limit}')/min → patching to 50/min (policy is data — no redeploy)"
+  oc -n "$NS" patch maassubscription "$sub" --type=merge \
+    -p '{"spec":{"modelRefs":[{"name":"'"$MODEL"'","namespace":"cpl-coverage","tokenRateLimits":[{"limit":50,"window":"1m"}]}]}}' >/dev/null
+done
 sleep 8   # let maas-controller + Limitador pick it up
 echo
-
 echo "— bursting 20 small requests:"
 ok=0; limited=0
 for i in $(seq 1 20); do

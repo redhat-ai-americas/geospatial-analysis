@@ -1,0 +1,17 @@
+# Auth policy paired with the demo-premium subscription: grants the
+# rhods-admins group access to the gemma model through the MaaS gateway.
+# The base "demo-policy" already allows system:authenticated; this one makes
+# the premium tier's authorization explicit (a subject needs both a matching
+# subscription and a matching auth policy).
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSAuthPolicy
+metadata:
+  name: demo-premium-policy
+  namespace: models-as-a-service
+spec:
+  modelRefs:
+    - name: gemma-4-26b-a4b-it-fp8
+      namespace: cpl-coverage
+  subjects:
+    groups:
+      - name: rhods-admins
