@@ -49,5 +49,15 @@ oc -n cpl-coverage create secret generic cpl-agent-maas \
 ## Files
 
 - `cpl_agent.py` — the whole agent (stdlib + mlflow; no framework)
-- `requirements.txt` — one dependency: `mlflow`
+- `requirements.txt` — one dependency: `mlflow>=3.11` (RHOAI MLflow auth needs a 3.11+ client)
 - `cpl_agent_demo.ipynb` — the 2-minute demo flow
+
+## Dependency durability
+
+`PYTHONPATH` points at `/opt/app-root/src/.deps` on the workspace PVC —
+pip deps installed there survive pod restarts (the image's own venv does
+not). After a fresh cluster build, run once:
+
+```bash
+pip install --target /opt/app-root/src/.deps -r requirements.txt
+```

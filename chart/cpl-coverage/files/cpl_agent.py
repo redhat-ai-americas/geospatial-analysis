@@ -113,21 +113,54 @@ def _chat(messages, api_key):
 
 
 def _parse_reply(text):
-    """Extract either the final answer or the next tool call from a model reply."""
+    """Extract either the final answer or the next tool call from a model reply.
+
+    Tolerates both layouts models actually emit:
+        Action: name
+        Action Input: {"json": ...}
+        Action: name {"json": ...}          <- compressed, same line
+    Multi-line JSON is handled with a balanced-brace scan.
+    """
     m = re.search(r"Final Answer:\s*(.+)", text, re.S)
     if m:
         return "final", m.group(1).strip()
-    m = re.search(r"Action:\s*(?!Input)(\S+)\s*\nAction Input:\s*(.+)", text, re.S)
+    m = re.search(r"Action:\s*(?!Input)([A-Za-z0-9_]+)", text)
     if m:
-        raw = m.group(2).strip()
-        raw = re.sub(r"^```(json)?\s*|\s*```$", "", raw)  # tolerate code fences
-        try:
-            args = json.loads(raw)
-        except Exception:
-            args = {}
-        if not isinstance(args, dict):
-            args = {}
-        return "tool", (m.group(1), args)
+        name = m.group(1)
+        line_end = text.find("\n", m.end())
+        if line_end == -1:
+            line_end = len(text)
+        same_line = text[m.end():line_end].strip()
+        raw = same_line if (same_line.startswith("{") and same_line.endswith("}")) else None
+        if raw is None:
+            mi = re.search(r"Action Input:\s*(.+)", text[m.end():], re.S)
+            if mi:
+                raw = mi.group(1).strip()
+        args = {}
+        if raw:
+            raw = re.sub(r"^```(json)?\s*|\s*```$", "", raw.strip())
+            start = raw.find("{")
+            if start != -1:  # trim to the outermost JSON object
+                depth = 0
+                for i, ch in enumerate(raw[start:], start):
+                    if ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth == 0:
+                            raw = raw[start:i + 1]
+                            break
+                else:
+                    raw = raw[start:]
+            else:
+                raw = ""  # bare string / nothing usable — model will retry on error
+            try:
+                parsed = json.loads(raw) if raw else {}
+            except Exception:
+                parsed = {}
+            if isinstance(parsed, dict):
+                args = parsed
+        return "tool", (name, args)
     return None, text.strip()
 
 
@@ -162,6 +195,7 @@ def ask(question, verbose=True):
     messages = [{"role": "system", "content": SYSTEM.format(tools=catalog)},
                 {"role": "user", "content": question}]
 
+    nudged = False
     with mlflow.start_span(name="ask: %s" % question[:60]) as root:
         root.set_inputs({"question": question, "tools": [t["name"] for t in tools]})
         for step in range(1, MAX_STEPS + 1):
@@ -173,6 +207,15 @@ def ask(question, verbose=True):
             kind, payload = _parse_reply(reply)
             if verbose:
                 print("  step %d -> %s" % (step, reply.strip().splitlines()[0][:120]))
+
+            if kind is None and not nudged:
+                # model broke format — one corrective nudge before giving up
+                nudged = True
+                messages.append({"role": "user", "content":
+                                 "Reply using exactly the required format: "
+                                 "'Thought: ...' then 'Action: <tool>' with 'Action Input: <JSON>', "
+                                 "or 'Thought: ...' with 'Final Answer: <answer>'."})
+                continue
 
             if kind == "final" or kind is None:
                 answer = payload if isinstance(payload, str) else reply

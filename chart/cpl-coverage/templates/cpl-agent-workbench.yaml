@@ -51,6 +51,11 @@ spec:
           env:
             - name: NB_PREFIX
               value: /notebook/{{ .Values.namespace }}/cpl-agent
+            # pip deps live on the PVC (installed with: pip install --target
+            # /opt/app-root/src/.deps -r requirements.txt) so they survive pod
+            # restarts; the image's ephemeral venv layer does not.
+            - name: PYTHONPATH
+              value: /opt/app-root/src/.deps
             - name: MCP_URL
               value: http://cpl-coverage.cpl-coverage.svc.cluster.local:8000/mcp
             - name: MAAS_BASE_URL
