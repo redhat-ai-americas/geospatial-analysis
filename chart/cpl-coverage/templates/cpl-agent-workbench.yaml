@@ -22,13 +22,10 @@ spec:
             - /bin/bash
             - -c
             - |
+              # ubi9-minimal has no cmp/diff — always copy (idempotent, tiny files)
               for f in cpl_agent.py requirements.txt README.md cpl_agent_demo.ipynb; do
-                if ! cmp -s /agentfiles/$f /opt/app-root/src/$f; then
-                  cp /agentfiles/$f /opt/app-root/src/
-                  echo "Updated $f"
-                else
-                  echo "$f unchanged, skipping."
-                fi
+                cp /agentfiles/$f /opt/app-root/src/$f
+                echo "Seeded $f"
               done
           volumeMounts:
             - name: agent-files
