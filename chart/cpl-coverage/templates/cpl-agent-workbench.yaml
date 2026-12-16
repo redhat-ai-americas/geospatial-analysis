@@ -42,6 +42,25 @@ spec:
           # code-server workbench image (VS Code UI, Python 3.12); nginx fronts
           # code-server on 8888, so no jupyter args — only NB_PREFIX matters.
           image: image-registry.openshift-image-registry.svc:5000/redhat-ods-applications/code-server-notebook:2025.2
+          # Image bug workaround (code-server-notebook:2025.2): run-nginx.sh
+          # rewrites /etc/nginx/nginx.conf IN PLACE via `envsubst < f | tee f`
+          # — tee truncates the file before envsubst reads it, so on roughly
+          # half of pod boots nginx dies with `no "events" section in
+          # configuration` and the workbench 502s behind the gateway while the
+          # pod still reports Ready. Patch that line to a temp-file rewrite,
+          # then boot the stock entrypoint unchanged.
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              if grep -q '| tee /etc/nginx/nginx.conf' /opt/app-root/bin/run-nginx.sh; then
+                sed 's#| tee /etc/nginx/nginx.conf#> /etc/nginx/nginx.conf.new \&\& mv /etc/nginx/nginx.conf.new /etc/nginx/nginx.conf#' \
+                  /opt/app-root/bin/run-nginx.sh > /tmp/run-nginx.sh.patched \
+                  && cat /tmp/run-nginx.sh.patched > /opt/app-root/bin/run-nginx.sh \
+                  && echo 'run-nginx.sh: in-place tee race patched'
+              else
+                echo 'run-nginx.sh: race pattern absent (already patched or image changed)'
+              fi
+              exec /opt/app-root/bin/run-code-server.sh
           resources:
             requests:
               cpu: "500m"
@@ -53,6 +72,15 @@ spec:
             - containerPort: 8888
               name: notebook-port
               protocol: TCP
+          readinessProbe:
+            # 8888 only answers once nginx is up. Without this the pod reports
+            # Ready with a dead front end (the tee race above) and the gateway
+            # answers 502 while Kubernetes claims everything is healthy.
+            tcpSocket:
+              port: notebook-port
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 6
           env:
             - name: NB_PREFIX
               value: /notebook/{{ .Values.namespace }}/cpl-agent
