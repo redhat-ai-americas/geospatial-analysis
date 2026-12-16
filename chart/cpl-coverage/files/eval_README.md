@@ -56,6 +56,11 @@ event-delivery NetworkPolicy (`evalhub-networkpolicy.yaml`), and the
 Live-only, apply after a cluster rebuild — no secrets ever go to git:
 
 ```sh
+# 0. MaaS key for the notebooks (same key as cpl-agent-maas; re-mint in the
+#    MaaS gateway first if the subscription did not survive the rebuild):
+oc -n cpl-coverage create secret generic cpl-agent-maas \
+  --from-literal=MAAS_API_KEY="$MAAS_API_KEY"
+
 # 1. EvalHub CR wiring (created by the TrustyAI operator / UI). The /mlflow
 #    prefix is mandatory - the app is mounted there; bare host 404s.
 oc -n redhat-ods-applications patch evalhub evalhub --type merge -p \
@@ -85,7 +90,38 @@ i=[n for n,v in enumerate(d['spec']['template']['spec']['volumes']) if v['name']
 print(json.dumps([{'op':'add','path':f'/spec/template/spec/volumes/{i}/projected/sources/-',
   'value':{'configMap':{'name':'evalhub-provider-lm-evaluation-harness-punkt'}}}]))")"
 oc -n redhat-ods-applications rollout restart deploy/evalhub
+
+# 5. Workbench pip tree — the "no pip on demo day" .deps/ is on a PVC, so it
+#    dies with the environment. Run inside the workbench:
+#      cd /opt/app-root/src && pip install -q -r requirements.txt --target .deps
+#      pip install -q nbclient nbformat --target .deps   # for headless runs
+
+# 6. The ArgoCD Application itself is live-only (it cannot manage its own
+#    manifest); it is exported to git for exactly this case:
+#      oc apply -f chart/cpl-coverage/files/argocd-app-geospatial-analysis-cpl.yaml
 ```
+
+### Stopping vs. rebuilding the cluster
+
+**Stop/hibernate (VMs off, disks kept): nothing to do.** Everything lives in
+git (ArgoCD re-applies on boot), etcd (secrets, CRs, the MaaS subscription) or
+on PVCs (`.deps/`, pgvector corpus, MLflow runs, executed notebooks). Expected
+on the first boot after a stop:
+
+- the OGX playground re-downloads the nomic embedding model at boot (charted
+  pre-warm; needs egress, ~1 min) — wait for `ogx: pre-warm done` in its log
+  before running the RAGAS notebook,
+- evalhub restarts, so the UI forgets its run cards (MLflow keeps the
+  results) and the IFEval form must be re-entered from the section above,
+- the workbench reboots: browser session and kernel die, notebook files
+  re-seed from the configmap, PVC data (outputs, `.bak` backups) survives.
+
+**Wipe (sandbox expired, environment rebuilt):** run the block above, then
+re-ingest the pgvector corpus (sources are in git under `data/`; the vectors
+lived on `genai-pgvector-storage`), and — if the new environment has a
+different `*.apps` domain — update the three occurrences in
+`templates/gemma-maas.yaml` (the namespace is templated, the domain is a
+literal) plus the endpoints in this doc.
 
 ### Demo-day gotchas
 
@@ -96,6 +132,10 @@ oc -n redhat-ods-applications rollout restart deploy/evalhub
 - **Stale UI cards are cosmetic.** The run list keeps a frozen "Pending"
   card from before the NetworkPolicy fix, and completed k8s jobs self-delete
   after 1 h (TTL) — the UI card and the MLflow run are the durable records.
+- **First embedding call after any playground boot may stall** while the
+  nomic model downloads (the boot pre-warm usually wins the race; if the
+  RAGAS notebook times out, check for `ogx: pre-warm done` in the ogx pod
+  log, then re-run the cell).
 - **MLflow RBAC decisions are cached 300 s** (`MLFLOW_K8S_AUTH_CACHE_TTL_SECONDS`)
   after an evalhub server restart. If RBAC was just fixed, wait out the cache
   (or restart `deploy/mlflow` to flush — safe, sqlite on a PVC).
