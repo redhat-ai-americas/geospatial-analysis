@@ -114,7 +114,28 @@ on the first boot after a stop:
 - evalhub restarts, so the UI forgets its run cards (MLflow keeps the
   results) and the IFEval form must be re-entered from the section above,
 - the workbench reboots: browser session and kernel die, notebook files
-  re-seed from the configmap, PVC data (outputs, `.bak` backups) survives.
+  re-seed from the configmap, PVC data (outputs, `.bak` backups) survives,
+- boot-time crashloops are settling noise, not damage: cov-1 restarted ~7x
+  while metrics-server warmed up (self-heals), and a stale `Failed` mlflow
+  pod from the *previous* boot can linger in `redhat-ods-applications`
+  (its current ReplicaSet is Running — just delete the corpse),
+- **check the GPU node actually rejoined** (`oc get nodes`): after the
+  2026-12-16 restart the g6e instance reported `Running` in AWS and
+  `InstanceExists=True` in the Machine API, but its kubelet never came back
+  (8 h silent, node NotReady, a stale
+  `node.cloudprovider.kubernetes.io/shutdown` taint rejecting every pod).
+  The Machine API lies here — trust the node status. Remedy: delete the
+  Machine; the machineset provisions a fresh g6e (~15–25 min incl. driver
+  install) and the gemma predictor schedules by itself.
+
+If the app stays `Progressing` long after boot with
+`operationState.phase=Running` ("waiting for healthy state of …") while the
+resource it names has been Ready for hours, the sync operation was orphaned
+by the unclean shutdown. It blocks every future sync, and patching
+`status.operationState` while the controller runs just gets reverted from
+its in-memory state. Fix: scale `sts/openshift-gitops-application-controller`
+to 0, patch the phase to `Failed`, scale it back, then annotate the app
+`argocd.argoproj.io/refresh=normal`.
 
 **Wipe (sandbox expired, environment rebuilt):** run the block above, then
 re-ingest the pgvector corpus (sources are in git under `data/`; the vectors
@@ -150,7 +171,7 @@ literal) plus the endpoints in this doc.
 | 200 | working | — |
 | 401 | key expired/revoked | re-mint in the MaaS gateway, update `cpl-agent-maas` + `evalhub-secret` |
 | 429 | quota (dev key: 10k tokens/min) | wait ~60 s, retry |
-| 503 | model route cold/down | check the InferenceService / gateway route, retry |
+| 503 | model route cold/down — or gemma is parked (`minReplicas: 0`, GPU released) | unpark per `MAAS_DEMO.md` → "Parking gemma"; otherwise check the InferenceService / gateway route, retry |
 | 500 `cluster_not_found` | gateway lost the model upstream (usually the gemma wiring) | see `gemma-maas.yaml` header — 443 port on `svc/gemma-tls-proxy` + charted DestinationRule; ArgoCD selfHeal re-asserts in minutes |
 
 ## War stories (good demo material)
@@ -162,3 +183,14 @@ literal) plus the endpoints in this doc.
   every job→server event delivery: runs completed and scored in MLflow while
   the UI showed Pending forever. Fixed with the additive tenant-allow policy
   in the chart.
+- An ArgoCD sync operation orphaned by a hard cluster restart is a silent
+  pipeline-blocker: the app waits "for healthy state" forever on a resource
+  that has been Ready for hours, and status patches get overwritten by the
+  controller's in-memory copy. Only a controller bounce (scale the
+  application-controller statefulset to 0 and back) makes the cleanup stick.
+- A stopped GPU node can look alive everywhere that matters to automation:
+  instance Running in AWS, Machine API happy, GPU allocatable frozen at the
+  last heartbeat — with zero kubelet. Every scheduler attempt fails on the
+  stale cloud `shutdown` taint ("1 node(s) had untolerated taint(s)"), which
+  reads like a pod-side toleration bug. Deleting the Machine and letting the
+  machineset reprovision was the only cure.

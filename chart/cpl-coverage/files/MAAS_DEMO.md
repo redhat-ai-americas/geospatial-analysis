@@ -73,7 +73,10 @@ To bring gemma back: set `minReplicas: 1, maxReplicas: 1` in the same spot,
 reconciler enforces replicas itself, so the pod comes back on its own; wait
 ~3-5 min for the model to load and pre-warm with the section-3 curl before
 demoing. A live `oc scale` or `oc patch` alone does NOT work: ArgoCD
-selfHeal reverts the ISVC and the next reconcile re-parks it.
+selfHeal reverts the ISVC and the next reconcile re-parks it. If the sync
+doesn't land after a cluster restart, either the sync op was orphaned or the
+GPU node never rejoined — see `eval_README.md` → "Stopping vs. rebuilding
+the cluster".
 
 ## Status codes
 
