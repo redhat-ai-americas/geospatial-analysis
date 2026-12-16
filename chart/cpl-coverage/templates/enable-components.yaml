@@ -68,6 +68,12 @@ spec:
                 --type merge -p '{"spec":{"dashboardConfig":{"mcpCatalog":true}}}'
               echo "Dashboard MCP catalog enabled."
 {{- end }}
+
+              # Turn on the dashboard's AutoML page (dev preview in this RHOAI
+              # release). Same merge-patch style: only this key changes.
+              oc patch odhdashboardconfig odh-dashboard-config -n {{ .Values.mcpServer.dashboard.namespace }} \
+                --type merge -p '{"spec":{"dashboardConfig":{"automl":true}}}'
+              echo "Dashboard AutoML enabled."
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -104,10 +110,11 @@ subjects:
   - kind: ServiceAccount
     name: component-enabler
     namespace: {{ .Values.namespace }}
-{{- if and .Values.mcpServer.enabled .Values.mcpServer.aiHub.enabled }}
 ---
-# Lets the job switch on the dashboard's MCP catalog page. Scoped to the one
-# dashboard config object, in the dashboard's namespace.
+# Lets the job switch on dashboard feature pages (MCP catalog, AutoML).
+# Scoped to the one dashboard config object, in the dashboard's namespace
+# (the namespace value lives under mcpServer.dashboard - historical naming,
+# it is the dashboard's namespace).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -136,4 +143,3 @@ subjects:
   - kind: ServiceAccount
     name: component-enabler
     namespace: {{ .Values.namespace }}
-{{- end }}
