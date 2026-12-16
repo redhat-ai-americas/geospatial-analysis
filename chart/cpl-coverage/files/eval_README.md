@@ -83,6 +83,16 @@ oc -n cpl-coverage create secret generic cpl-agent-maas \
 oc -n redhat-ods-applications patch evalhub evalhub --type merge -p \
   '{"spec":{"env":[{"name":"MLFLOW_TRACKING_URI","value":"https://mlflow.redhat-ods-applications.svc.cluster.local:8443/mlflow"},{"name":"MLFLOW_WORKSPACE","value":"cpl-coverage"}]}}'
 
+# 1b. Check evalhub's boot log caught the MLflow workspace probe — it is
+#     one-shot at startup (server-info, 5s timeout, cached for the pod's
+#     lifetime). If MLflow was still coming up when evalhub booted, it caches
+#     workspaces_enabled=false and every job submission 400s with "Workspace
+#     context is required for this request". Remedy: bounce evalhub once
+#     MLflow is healthy (wipes the UI form cards — re-enter them after):
+oc -n redhat-ods-applications logs deploy/evalhub -c evalhub | grep -E 'workspace support probed|Could not probe'
+#    want: "MLflow workspace support probed" workspaces_enabled:true
+oc -n redhat-ods-applications rollout restart deploy/evalhub   # only if "Could not probe" shows
+
 # 2. MaaS key for the UI (never committed; connection is validated in the UI).
 oc -n cpl-coverage create secret generic evalhub-secret \
   --from-literal=api-key="$MAAS_API_KEY"
@@ -150,7 +160,15 @@ on the first boot after a stop:
   key is never seen — verdict `UNAUTHENTICATED`). The plugin fetches its
   code remotely at gateway start; `rollout restart
   deploy/maas-default-gateway-data-science-gateway-class` once everything
-  else is up clears it (verified 6/6 HTTP 200 after).
+  else is up clears it (verified 6/6 HTTP 200 after),
+- **evalhub's MLflow workspace probe is one-shot at boot**: it calls
+  `/api/3.0/mlflow/server-info` with a 5 s timeout and caches the verdict for
+  the pod's lifetime. If MLflow is not ready when evalhub starts (the
+  2026-12-16 restart race), it caches `workspaces_enabled=false`, silently
+  stops sending the workspace header, and every job submission fails with
+  MLflow's `Workspace context is required for this request`. Bounce
+  `deploy/evalhub` once MLflow is healthy; the startup log must show
+  `MLflow workspace support probed ... workspaces_enabled:true`.
 
 If the app stays `Progressing` long after boot with
 `operationState.phase=Running` ("waiting for healthy state of …") while the
