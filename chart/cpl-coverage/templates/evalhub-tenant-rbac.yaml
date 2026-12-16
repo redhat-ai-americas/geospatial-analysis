@@ -222,7 +222,12 @@ subjects:
   namespace: {{ .Values.namespace }}
 ---
 # The dashboard Evaluations tab (deploy/eval-hub-ui, SA odh-dashboard-eval-hub)
-# lists the tenant's EvalHub CRs for its health gate - see the header comment.
+# resolves the EvalHub service URL as the forwarded user and gates the tab on
+# it - see the header comment and evalhub-discovery.yaml. The discovery CM is
+# read with the user's token, so the personas (and the rhods-dashboard SA,
+# whose backend proxies the tab's health polls) need a least-privilege get on
+# exactly that ConfigMap; a Forbidden here is swallowed and drops the request
+# onto the CR-lookup path that starves the BFF's rate limiter.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -239,6 +244,14 @@ rules:
   - get
   - list
   - watch
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  resourceNames:
+  - evalhub-discovery
+  verbs:
+  - get
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -254,6 +267,9 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: odh-dashboard-eval-hub
+  namespace: redhat-ods-applications
+- kind: ServiceAccount
+  name: rhods-dashboard
   namespace: redhat-ods-applications
 - apiGroup: rbac.authorization.k8s.io
   kind: User
