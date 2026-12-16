@@ -138,6 +138,12 @@ on the first boot after a stop:
 - the OGX playground re-downloads the nomic embedding model at boot (charted
   pre-warm; needs egress, ~1 min) — wait for `ogx: pre-warm done` in its log
   before running the RAGAS notebook,
+- the playground UI's create-vector-store dialog defaults to the rh
+  distribution's granite embedding model; the chart registers BOTH granite
+  and nomic (llama-stack-config `registered_resources.models`), so UI-created
+  stores work. Never mix embed models within one store: the demo corpus is
+  nomic-ingested (queries via `OGX_EMBED_MODEL`), granite stores are
+  self-consistent but separate,
 - evalhub restarts, so the UI forgets its run cards (MLflow keeps the
   results) and the IFEval form must be re-entered from the section above,
 - the workbench reboots: browser session and kernel die, notebook files

@@ -127,6 +127,21 @@ registered_resources:
     model_type: embedding
     metadata:
       embedding_dimension: 768
+  # The playground UI's create-vector-store dialog hardcodes the rh
+  # distribution's default embedding model (granite-125m). With only nomic
+  # registered, every UI-created store dies on CreateVectorStore with
+  # "Model 'sentence-transformers/ibm-granite/...' not found" (seen
+  # 2026-12-16). Register granite too so the UI's default flow works - it is
+  # also 768-dim, so pgvector tables match. CAUTION: never mix embed models
+  # within one store; the demo corpus stores are nomic-ingested and the eval
+  # notebooks query them with OGX_EMBED_MODEL (nomic). Granite stores are
+  # self-consistent; first use downloads the model on demand.
+  - provider_id: sentence-transformers
+    model_id: sentence-transformers/ibm-granite/granite-embedding-125m-english
+    provider_model_id: ibm-granite/granite-embedding-125m-english
+    model_type: embedding
+    metadata:
+      embedding_dimension: 768
   - provider_id: vllm-inference-1
     model_id: redhataigemma-4-26b-a4b-it-fp8
     model_type: llm
