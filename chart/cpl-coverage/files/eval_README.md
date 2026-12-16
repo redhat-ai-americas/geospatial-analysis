@@ -33,6 +33,7 @@ spins forever. If the tab ever spins again:
 
 ```sh
 oc -n cpl-coverage get cm evalhub-discovery -o jsonpath='{.data.evalhub\.url}'
+oc auth can-i get cm/evalhub-discovery -n cpl-coverage --as=dev   # must be yes
 oc -n redhat-ods-applications logs deploy/eval-hub-ui --since=5m | grep -iE 'evalhub|rate limiter' | tail
 ```
 
