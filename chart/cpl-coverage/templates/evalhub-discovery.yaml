@@ -1,0 +1,26 @@
+{{- if .Values.eval.enabled }}
+# Tenant-side discovery for the dashboard Evaluations tab. The eval-hub-ui BFF
+# resolves the EvalHub service URL per request AS THE FORWARDED USER, in this
+# order (odh-dashboard packages/eval-hub/bff, internal/api/middleware.go):
+#   1. EVAL_HUB_URL env on the BFF deployment (operator-managed - not usable)
+#   2. THIS ConfigMap in the tenant namespace (designed multi-tenant path)
+#   3. EvalHub CR lookups as the user in the tenant, then in the platform ns
+# Path 3 is a meltdown on this cluster: every health poll queues behind
+# CRD discovery, the API server APF-throttles the evalhubs LISTs (429s), the
+# BFF's client rate limiter starves ("client rate limiter Wait returned an
+# error: context deadline exceeded") and the Evaluations tab spins forever
+# (seen 2026-12-16). The TrustyAI operator is documented to inject this
+# ConfigMap into each tenant namespace but does not on this install, so it is
+# charted. The URL must be cluster-internal (*.svc / *.svc.cluster.local) and
+# the service name must start with "evalhub" (BFF validateServiceURL); use
+# exactly what the operator writes into the EvalHub CR status.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: evalhub-discovery
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+data:
+  evalhub.url: https://evalhub.redhat-ods-applications.svc.cluster.local:8443
+{{- end }}

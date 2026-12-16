@@ -24,6 +24,18 @@ the cell.
 
 ## Dashboard Evaluations tab (EvalHub)
 
+The tab is gated by the `eval-hub-ui` BFF in the platform namespace, which
+resolves the EvalHub service URL **per request as the logged-in user**. Its
+first choice is a tenant ConfigMap `evalhub-discovery` (charted, see
+`evalhub-discovery.yaml`); without it the BFF falls back to EvalHub CR
+lookups that APF-throttle and starve its client rate limiter, and the tab
+spins forever. If the tab ever spins again:
+
+```sh
+oc -n cpl-coverage get cm evalhub-discovery -o jsonpath='{.data.evalhub\.url}'
+oc -n redhat-ods-applications logs deploy/eval-hub-ui --since=5m | grep -iE 'evalhub|rate limiter' | tail
+```
+
 One-shot IFEval-style benchmark of the served gemma model through the MaaS
 gateway, created entirely in the UI:
 
@@ -49,9 +61,11 @@ card goes Pending → running (live progress) → **Completed with score**
 ## What the chart manages vs. what stays live-only
 
 Charted (templates/): the tenant RBAC mirror (`evalhub-tenant-rbac.yaml` —
-server, job-runner, and the dashboard-tab identity `odh-dashboard-eval-hub`,
-whose missing tenant grant spins the Evaluations tab forever),
-the NLTK-ready provider catalog clone (`evalhub-provider-punkt.yaml`), the
+server, job-runner, the dashboard-tab identity `odh-dashboard-eval-hub` and
+the `dev`/`admin` personas, whose missing tenant grant 403s the tab's CR
+lookups), the tenant discovery ConfigMap (`evalhub-discovery.yaml` — keeps
+the tab's BFF off the CR-lookup path that melts its client rate limiter
+down), the NLTK-ready provider catalog clone (`evalhub-provider-punkt.yaml`), the
 event-delivery NetworkPolicy (`evalhub-networkpolicy.yaml`), and the
 `eval-enable` sync hook (TrustyAI component + `disableLMEval: false`).
 

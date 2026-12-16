@@ -7,11 +7,13 @@
 #   evalhub-redhat-ods-applications-job here   - what job pods run as: reports
 #     status/results events and logs to MLflow directly.
 #   odh-dashboard-eval-hub (operator namespace) - the dashboard tab itself
-#     (deploy/eval-hub-ui): its health check lists the tenant's EvalHub CRs
-#     as its own SA. The operator grants that only to system:authenticated
-#     in its own namespace, so the tenant grant is charted below. Without it
-#     the tab's health proxy 403s in a loop, the client rate limiter melts
-#     down and the Evaluations tab spins forever (seen 2026-12-16).
+#     (deploy/eval-hub-ui): its health check lists the tenant's EvalHub CRs.
+#     The list is executed AS THE FORWARDED USER (x-forwarded-access-token),
+#     so both the tab's SA and the dashboard personas need the grant. The
+#     operator grants that only to system:authenticated in its own namespace,
+#     so the tenant grant is charted below. Without it the tab's health check
+#     403s for the user in a loop, the pod's client rate limiter melts down
+#     and the Evaluations tab spins forever (seen 2026-12-16).
 # The job SA's dockercfg pull secret is deliberately NOT charted (it is a
 # registry credential) - files/eval_README.md documents the one-line copy.
 apiVersion: v1
@@ -253,4 +255,10 @@ subjects:
 - kind: ServiceAccount
   name: odh-dashboard-eval-hub
   namespace: redhat-ods-applications
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: dev
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: admin
 {{- end }}
