@@ -48,7 +48,9 @@ card goes Pending → running (live progress) → **Completed with score**
 
 ## What the chart manages vs. what stays live-only
 
-Charted (templates/): the tenant RBAC mirror (`evalhub-tenant-rbac.yaml`),
+Charted (templates/): the tenant RBAC mirror (`evalhub-tenant-rbac.yaml` —
+server, job-runner, and the dashboard-tab identity `odh-dashboard-eval-hub`,
+whose missing tenant grant spins the Evaluations tab forever),
 the NLTK-ready provider catalog clone (`evalhub-provider-punkt.yaml`), the
 event-delivery NetworkPolicy (`evalhub-networkpolicy.yaml`), and the
 `eval-enable` sync hook (TrustyAI component + `disableLMEval: false`).

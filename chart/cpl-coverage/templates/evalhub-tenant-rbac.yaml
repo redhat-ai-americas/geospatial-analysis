@@ -1,11 +1,17 @@
 {{- if .Values.eval.enabled }}
 # Tenant-side state for the dashboard Evaluations tab (EvalHub). The TrustyAI
 # operator binds its server roles only in its own namespace, so every grant
-# the evaluation jobs need is mirrored here. Two identities are involved:
+# the evaluation jobs need is mirrored here. Three identities are involved:
 #   evalhub-service (operator namespace)      - the EvalHub server: validates
 #     the tenant, creates/watches job objects, reads job pod logs, talks MLflow.
 #   evalhub-redhat-ods-applications-job here   - what job pods run as: reports
 #     status/results events and logs to MLflow directly.
+#   odh-dashboard-eval-hub (operator namespace) - the dashboard tab itself
+#     (deploy/eval-hub-ui): its health check lists the tenant's EvalHub CRs
+#     as its own SA. The operator grants that only to system:authenticated
+#     in its own namespace, so the tenant grant is charted below. Without it
+#     the tab's health proxy 403s in a loop, the client rate limiter melts
+#     down and the Evaluations tab spins forever (seen 2026-12-16).
 # The job SA's dockercfg pull secret is deliberately NOT charted (it is a
 # registry credential) - files/eval_README.md documents the one-line copy.
 apiVersion: v1
@@ -212,4 +218,39 @@ subjects:
 - kind: ServiceAccount
   name: evalhub-redhat-ods-applications-job
   namespace: {{ .Values.namespace }}
+---
+# The dashboard Evaluations tab (deploy/eval-hub-ui, SA odh-dashboard-eval-hub)
+# lists the tenant's EvalHub CRs for its health gate - see the header comment.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: evalhub-tenant-evalhubs-role
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+rules:
+- apiGroups:
+  - trustyai.opendatahub.io
+  resources:
+  - evalhubs
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: evalhub-tenant-evalhubs
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "cpl-coverage.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: evalhub-tenant-evalhubs-role
+subjects:
+- kind: ServiceAccount
+  name: odh-dashboard-eval-hub
+  namespace: redhat-ods-applications
 {{- end }}
