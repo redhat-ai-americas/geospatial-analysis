@@ -126,7 +126,14 @@ on the first boot after a stop:
   `node.cloudprovider.kubernetes.io/shutdown` taint rejecting every pod).
   The Machine API lies here — trust the node status. Remedy: delete the
   Machine; the machineset provisions a fresh g6e (~15–25 min incl. driver
-  install) and the gemma predictor schedules by itself.
+  install) and the gemma predictor schedules by itself,
+- **the MaaS gateway's WASM auth filter can boot half-initialized**: the
+  first calls through `maas-gateway-route` may 503 even with a valid key
+  (authorino receives the authz request with an empty header set, so the
+  key is never seen — verdict `UNAUTHENTICATED`). The plugin fetches its
+  code remotely at gateway start; `rollout restart
+  deploy/maas-default-gateway-data-science-gateway-class` once everything
+  else is up clears it (verified 6/6 HTTP 200 after).
 
 If the app stays `Progressing` long after boot with
 `operationState.phase=Running` ("waiting for healthy state of …") while the
