@@ -39,7 +39,12 @@ spec:
           # ogx starts while the cold-cache download is still running; early
           # embedding requests block on the HF cache lock and complete once it
           # lands. If the download fails, ogx fetches on demand per request.
-          python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('nomic-ai/nomic-embed-text-v1.5')" &
+          # BOTH embedding models are pre-warmed: nomic (the demo corpus) and
+          # granite (the UI's create-vector-store default) - the config's
+          # registered_resources entry for a model only surfaces in /v1/models
+          # once the provider can load it, so an un-pre-warmed model silently
+          # vanishes from the registry after every restart.
+          python -c "from sentence_transformers import SentenceTransformer; [SentenceTransformer(m) for m in ('nomic-ai/nomic-embed-text-v1.5', 'ibm-granite/granite-embedding-125m-english')]" &
           PW=$!
           i=0
           while kill -0 "$PW" 2>/dev/null && [ "$i" -lt 40 ]; do sleep 2; i=$((i+2)); done

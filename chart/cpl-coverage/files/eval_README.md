@@ -135,9 +135,11 @@ git (ArgoCD re-applies on boot), etcd (secrets, CRs, the MaaS subscription) or
 on PVCs (`.deps/`, pgvector corpus, MLflow runs, executed notebooks). Expected
 on the first boot after a stop:
 
-- the OGX playground re-downloads the nomic embedding model at boot (charted
-  pre-warm; needs egress, ~1 min) — wait for `ogx: pre-warm done` in its log
-  before running the RAGAS notebook,
+- the OGX playground re-downloads the embedding models at boot (charted
+  pre-warm: nomic for the corpus + granite for the UI's create-store
+  default; needs egress, ~1–3 min) — wait for `ogx: pre-warm done` in its
+  log before running the RAGAS notebook, and check `/v1/models` lists BOTH
+  before creating stores in the playground UI,
 - the playground UI's create-vector-store dialog defaults to the rh
   distribution's granite embedding model; the chart registers BOTH granite
   and nomic (llama-stack-config `registered_resources.models`), so UI-created
