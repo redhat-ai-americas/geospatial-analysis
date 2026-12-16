@@ -94,9 +94,15 @@ storage:
       table_name: prompts
 vector_stores:
   default_provider_id: pgvector
+  # nomic-embed-text-v1.5 is what the demo corpus in pgvector was ingested
+  # with (workbench env OGX_EMBED_MODEL) - queries MUST embed with the same
+  # model. The distribution default (granite) is also 768-dim, so it would
+  # silently degrade retrieval. Request ids are prefixed with the provider id
+  # ("sentence-transformers/<hf-id>"); llama-stack strips the prefix to get
+  # the real HF repo id (nomic-ai/nomic-embed-text-v1.5).
   default_embedding_model:
     provider_id: sentence-transformers
-    model_id: ibm-granite/granite-embedding-125m-english
+    model_id: nomic-ai/nomic-embed-text-v1.5
   annotation_prompt_params:
     enable_annotations: true
   file_ingestion_params:
@@ -116,8 +122,8 @@ vector_stores:
 registered_resources:
   models:
   - provider_id: sentence-transformers
-    model_id: sentence-transformers/ibm-granite/granite-embedding-125m-english
-    provider_model_id: ibm-granite/granite-embedding-125m-english
+    model_id: sentence-transformers/nomic-ai/nomic-embed-text-v1.5
+    provider_model_id: nomic-ai/nomic-embed-text-v1.5
     model_type: embedding
     metadata:
       embedding_dimension: 768

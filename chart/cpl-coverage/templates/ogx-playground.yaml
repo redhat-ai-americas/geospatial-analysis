@@ -1,11 +1,14 @@
 {{- if .Values.ragDemo.enabled }}
 # The GenAI playground (OGX) server the AutoRAG demo runs against. Port 8321,
 # llama-stack config from the ConfigMap above, and the tuned workload:
-#   - HuggingFace env vars pin it to offline mode (the operator's image runs
-#     air-gapped; models must be pre-cached or fetched via the rescue command
-#     in the README).
-#   - SENTENCE_TRANSFORMERS_HOME points at the persistent-ish app-root cache
-#     where the embedding models live.
+#   - The embedding model (nomic, see files/llama-stack-config.yaml) is
+#     downloaded on demand: HF_HUB_OFFLINE=0 (the cluster has egress; the old
+#     "air-gapped" assumption no longer holds). SENTENCE_TRANSFORMERS_HOME is
+#     the container-local cache - it is EPHEMERAL, so every pod start
+#     re-downloads the model. The boot command below warms the cache in the
+#     BACKGROUND: the operator's startupProbe leaves only ~45s before
+#     /v1/health must answer, so ogx has to come up while the cold-cache
+#     download (1-3 min) is still running.
 #   - 8 CPUs: the AutoRAG optimizer sends whole-corpus embedding batches and
 #     the operator default of 2 CPUs cannot keep up.
 apiVersion: ogx.io/v1beta1
@@ -30,7 +33,18 @@ spec:
       command:
         - /bin/sh
         - -c
-        - ogx run /etc/ogx/config.yaml --insecure
+        - |
+          # Warm the ephemeral HF cache in the background (see header comment).
+          # The startupProbe only allows ~45s before /v1/health must answer, so
+          # ogx starts while the cold-cache download is still running; early
+          # embedding requests block on the HF cache lock and complete once it
+          # lands. If the download fails, ogx fetches on demand per request.
+          python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('nomic-ai/nomic-embed-text-v1.5')" &
+          PW=$!
+          i=0
+          while kill -0 "$PW" 2>/dev/null && [ "$i" -lt 40 ]; do sleep 2; i=$((i+2)); done
+          kill -0 "$PW" 2>/dev/null && echo "ogx: pre-warm still downloading; starting server anyway" || echo "ogx: pre-warm done"
+          exec ogx run /etc/ogx/config.yaml --insecure
       env:
         - name: VLLM_TLS_VERIFY
           value: "false"
@@ -39,11 +53,11 @@ spec:
         - name: SENTENCE_TRANSFORMERS_HOME
           value: /opt/app-root/.cache/huggingface/hub
         - name: HF_HUB_OFFLINE
-          value: "1"
+          value: "0"
         - name: TRANSFORMERS_OFFLINE
-          value: "1"
+          value: "0"
         - name: HF_DATASETS_OFFLINE
-          value: "1"
+          value: "0"
         - name: VLLM_MAX_TOKENS_1
           value: "4096"
         - name: VLLM_API_TOKEN_1
