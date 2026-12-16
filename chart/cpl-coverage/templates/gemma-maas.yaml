@@ -202,27 +202,26 @@ metadata:
     openshift.io/display-name: RedHatAI/gemma-4-26B-A4B-it-FP8-dynamic
     security.opendatahub.io/enable-auth: "false"
     serving.kserve.io/deploymentMode: Standard
-    # PARKED (GPU released): minReplicas 0, plus the auto-created HPA deleted
-    # and the deployment scaled to 0 (see MAAS_DEMO.md -> "Parking gemma").
-    # Quirks that shaped this, all tested 2026-12-16:
+    # GPU knob: 1/1 = running (current); parked = minReplicas 0 + delete the
+    # auto-created HPA + scale the deployment to 0 (full procedure:
+    # MAAS_DEMO.md -> "Parking gemma"). Quirks that shaped this, all tested
+    # 2026-12-16:
     #   - serving.kserve.io/stop is a no-op on this build;
     #   - maxReplicas: 0 is silently defaulted away by the API (and leaves
     #     ArgoCD permanently OutOfSync - don't chart it);
-    #   - with min=max=1 the KServe reconciler enforces replicas itself, so
-    #     the original 1/1 would resurrect the pod on every resync/restart;
+    #   - with min=max the KServe reconciler enforces replicas itself, so
+    #     1/1 resurrects the pod on any resync - which is exactly what an
+    #     unpark (this edit) wants (~3-5 min model load);
     #   - with min=0/max=1 KServe leaves replicas to the HPA, whose min=1
-    #     keeps a pod alive whenever it has metrics - so the HPA must go.
-    #     It stays gone in practice: recreated only on a KServe reconcile,
-    #     and metric-less (idle) while no pod runs.
-    # Unpark: set min/max replicas 1/1 here and COMMIT - the reconciler then
-    # sets replicas itself (~3-5 min model load). A live oc scale/patch alone
-    # is reverted by ArgoCD selfHeal / the next reconcile.
+    #     keeps a pod alive whenever it has metrics - so parking requires
+    #     deleting the HPA (a recreated HPA idles while no pod runs).
+    # A live oc scale/patch alone is reverted by ArgoCD selfHeal.
     serving.kserve.io/stop: "false"
     argocd.argoproj.io/sync-wave: "46"
 spec:
   predictor:
-    # 0/1 + deleted HPA = parked (GPU released, gateway 503); 1/1 = running.
-    minReplicas: 0
+    # 1/1 = running; parked = 0/1 + deleted HPA (see MAAS_DEMO.md).
+    minReplicas: 1
     maxReplicas: 1
     timeout: 30
     automountServiceAccountToken: false
