@@ -41,6 +41,40 @@ Works from anywhere — laptop, workbench, anywhere with internet. The
 model name is the ExternalModel spelling (the gateway rewrites it to the
 underlying `redhataigemma-…` target automatically).
 
+## Parking gemma (releases the GPU)
+
+The predictor holds the sandbox's only GPU even when idle. Parking is two
+parts (tested 2026-12-16):
+
+1. the charted InferenceService runs `minReplicas: 0, maxReplicas: 1`
+   (`chart/cpl-coverage/templates/gemma-maas.yaml`) — with min < max KServe
+   leaves replica control to an HPA instead of enforcing replicas itself,
+   so a manually scaled 0 sticks across ArgoCD syncs, controller resyncs
+   and cluster restarts;
+2. the auto-created HPA is deleted and the deployment scaled to 0:
+
+       oc -n cpl-coverage delete hpa redhataigemma-4-26b-a4b-it-fp8-predictor
+       oc -n cpl-coverage scale deploy/redhataigemma-4-26b-a4b-it-fp8-predictor --replicas=0
+
+   The HPA's min=1 is what keeps a pod alive whenever it has metrics to
+   read. KServe may recreate the HPA on a reconcile, but it idles while no
+   pod runs.
+
+(`serving.kserve.io/stop` is a no-op on this KServe build, and charting
+`maxReplicas: 0` gets the field defaulted away — permanent ArgoCD drift.
+Both tested; don't use them.)
+
+While parked: no `redhataigemma-*` pods, the GPU node shows 0 allocated, and
+the gateway answers **503** for gemma. Everything else keeps working — cov-1
+(the coverage model, CPU), the MCP tools, OGX embeddings.
+
+To bring gemma back: set `minReplicas: 1, maxReplicas: 1` in the same spot,
+**commit and push** (ArgoCD syncs in ~1 min) — with min == max the KServe
+reconciler enforces replicas itself, so the pod comes back on its own; wait
+~3-5 min for the model to load and pre-warm with the section-3 curl before
+demoing. A live `oc scale` or `oc patch` alone does NOT work: ArgoCD
+selfHeal reverts the ISVC and the next reconcile re-parks it.
+
 ## Status codes
 
     200  healthy
