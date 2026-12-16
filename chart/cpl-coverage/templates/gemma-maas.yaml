@@ -4,20 +4,20 @@
 # TLS-terminating nginx proxy.
 #
 # Chain: MaaS gateway -> (ExternalProvider reconciler's ServiceEntry/HTTPRoute)
-# -> Service gemma-vllm (ExternalName) -> gemma-tls-proxy (nginx, service-ca
-# cert) -> gemma predictor (plain in-cluster http).
+# -> Service gemma-vllm (ExternalName) -> edge Route (router terminates TLS
+# with the publicly-trusted *.apps wildcard) -> gemma-tls-proxy (nginx)
+# -> gemma predictor (plain in-cluster http).
 #
-# Two reconciler interactions to know about:
-# - The reconciler wires everything on port 443, so the Service below also
-#   exposes 443 -> the nginx 8443 listener. Removing that port breaks the
-#   gateway with 500 "cluster_not_found".
-# - The reconciler keeps rewriting the gemma-vllm DestinationRule WITHOUT
-#   skipping TLS verification, which fails against the proxy's service-ca
-#   cert (503 "CERTIFICATE_VERIFY_FAILED"). The DestinationRule below is
-#   charted with insecureSkipVerify: true so ArgoCD selfHeal re-asserts it
-#   within minutes of any reconciler rewrite. Acceptable for an in-cluster
-#   pod-to-pod hop; the alternative (trusting the service-ca in the gateway
-#   namespace) would need a secret mount on a controller-managed gateway.
+# Why the detour through the router: the gateway's Envoy verifies upstream
+# certs against public roots (Istio >=1.24 default), and the only cert it can
+# verify in-cluster is the router's ZeroSSL wildcard. The ExternalProvider
+# reconciler also rewrites the gemma-vllm DestinationRule on every reconcile,
+# so any insecureSkipVerify hand-patch flaps - routing through the router
+# makes the stock DestinationRule work as-is.
+#
+# The reconciler wires everything on port 443, so the Service below also
+# exposes 443 -> the nginx 8443 listener. Removing that port breaks the
+# gateway with 500 "cluster_not_found".
 ---
 apiVersion: serving.kserve.io/v1alpha1
 kind: ServingRuntime
@@ -72,10 +72,24 @@ metadata:
     argocd.argoproj.io/sync-wave: "45"
 data:
   default.conf: |
+    # Two listeners: 8443/TLS for in-cluster clients (service-ca cert), and
+    # 8080/plain for the OpenShift Route below. The MaaS gateway's Envoy dials
+    # the Route (edge termination): the router presents the publicly-trusted
+    # *.apps wildcard (ZeroSSL), so the gateway's default upstream TLS
+    # verification passes WITHOUT insecureSkipVerify - which the ExternalProvider
+    # reconciler strips from the DestinationRule on every reconcile anyway.
     server {
         listen 8443 ssl;
         ssl_certificate     /etc/nginx/certs/tls.crt;
         ssl_certificate_key /etc/nginx/certs/tls.key;
+        location / {
+            proxy_pass http://redhataigemma-4-26b-a4b-it-fp8-predictor.{{ .Values.namespace }}.svc.cluster.local;
+            proxy_set_header Host redhataigemma-4-26b-a4b-it-fp8-predictor.{{ .Values.namespace }}.svc.cluster.local;
+            proxy_http_version 1.1;
+        }
+    }
+    server {
+        listen 8080;
         location / {
             proxy_pass http://redhataigemma-4-26b-a4b-it-fp8-predictor.{{ .Values.namespace }}.svc.cluster.local;
             proxy_set_header Host redhataigemma-4-26b-a4b-it-fp8-predictor.{{ .Values.namespace }}.svc.cluster.local;
@@ -96,13 +110,17 @@ metadata:
 spec:
   ports:
     # 443 is what the ExternalProvider reconciler's ServiceEntry/HTTPRoute
-    # chain dials; 8443 is nginx's TLS listener. Both must stay.
+    # chain dials; 8443 is nginx's in-cluster TLS listener; 8080 is the plain
+    # listener the Route (edge termination) targets. All three must stay.
     - name: https-443
       port: 443
       targetPort: 8443
     - name: https-8443
       port: 8443
       targetPort: 8443
+    - name: http-8080
+      port: 8080
+      targetPort: 8080
   selector:
     app: gemma-tls-proxy
 ---
@@ -126,6 +144,7 @@ spec:
         - name: nginx
           image: nginxinc/nginx-unprivileged:1.27-alpine
           ports:
+            - containerPort: 8080
             - containerPort: 8443
           resources:
             requests:
@@ -147,6 +166,28 @@ spec:
         - name: certs
           secret:
             secretName: gemma-tls-proxy-cert
+---
+# Public edge route for the TLS proxy. The MaaS gateway's Envoy dials this
+# hostname: the router terminates TLS with the cluster's publicly-trusted
+# *.apps wildcard (ZeroSSL), so the gateway's upstream verification passes
+# with the reconciler's stock DestinationRule (plain SIMPLE, no skip-verify).
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: gemma-tls-proxy
+  annotations:
+    argocd.argoproj.io/sync-wave: "45"
+spec:
+  host: gemma-tls-proxy-{{ .Values.namespace }}.apps.ocp.rz2jl.sandbox3347.opentlc.com
+  to:
+    kind: Service
+    name: gemma-tls-proxy
+    weight: 100
+  port:
+    targetPort: 8080
+  tls:
+    termination: edge
+  wildcardPolicy: None
 ---
 apiVersion: serving.kserve.io/v1beta1
 kind: InferenceService
@@ -198,7 +239,9 @@ spec:
         operator: Exists
 ---
 # Registers gemma as a MaaS external provider. The reconciler creates the
-# gemma-vllm Service + DestinationRule pointing at the TLS proxy.
+# gemma-vllm Service + DestinationRule pointing at the edge Route - the
+# publicly-trusted router cert is what makes the gateway's upstream TLS
+# verification pass without any DestinationRule hand-patching.
 apiVersion: inference.opendatahub.io/v1alpha1
 kind: ExternalProvider
 metadata:
@@ -207,16 +250,16 @@ metadata:
     argocd.argoproj.io/sync-wave: "46"
 spec:
   provider: openai
-  endpoint: gemma-tls-proxy.{{ .Values.namespace }}.svc.cluster.local
+  endpoint: gemma-tls-proxy-{{ .Values.namespace }}.apps.ocp.rz2jl.sandbox3347.opentlc.com
   auth:
     type: apikey
     secretRef:
       name: gemma-provider-auth
 ---
 # Chart-owned copy of the DestinationRule the ExternalProvider reconciler
-# generates. It gets rewritten without insecureSkipVerify on every provider
-# reconcile; this copy lets ArgoCD selfHeal restore it. Keep the spec in sync
-# with what the reconciler generates (host + tls SIMPLE) plus the flag.
+# generates - same host, plain SIMPLE, deliberately WITHOUT insecureSkipVerify
+# (the router's public cert verifies cleanly). Keeping the chart in sync with
+# what the reconciler generates means no drift and no selfHeal churn.
 apiVersion: networking.istio.io/v1beta1
 kind: DestinationRule
 metadata:
@@ -224,9 +267,8 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "47"
 spec:
-  host: gemma-tls-proxy.{{ .Values.namespace }}.svc.cluster.local
+  host: gemma-tls-proxy-{{ .Values.namespace }}.apps.ocp.rz2jl.sandbox3347.opentlc.com
   trafficPolicy:
     tls:
       mode: SIMPLE
-      insecureSkipVerify: true
 {{- end }}
