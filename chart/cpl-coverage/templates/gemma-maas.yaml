@@ -202,14 +202,23 @@ metadata:
     openshift.io/display-name: RedHatAI/gemma-4-26B-A4B-it-FP8-dynamic
     security.opendatahub.io/enable-auth: "false"
     serving.kserve.io/deploymentMode: Standard
-    # MaaS UI start/stop knob; false = running. Set "true" (or scale the
-    # predictor) to release the GPU when not demoing.
+    # NOTE: serving.kserve.io/stop is a NO-OP on this KServe build (tested
+    # 2026-12-16: with stop="true" the predictor re-scaled to 1). The working
+    # GPU park is min/max replicas 0/0 below - with min == max the KServe
+    # reconciler sets deployment replicas itself (no HPA in the way) and
+    # re-asserts it on every reconcile, so the park survives ArgoCD syncs,
+    # controller resyncs and cluster restarts. To bring gemma back, set
+    # min/max replicas 1/1 and COMMIT (a live oc scale/patch alone gets
+    # re-parked by ArgoCD selfHeal + the next reconcile); the model then
+    # takes ~3-5 min to load on the GPU.
     serving.kserve.io/stop: "false"
     argocd.argoproj.io/sync-wave: "46"
 spec:
   predictor:
-    minReplicas: 1
-    maxReplicas: 1
+    # 0/0 = parked (GPU released, gateway answers 503); 1/1 = running.
+    # See the annotation note above for park/unpark mechanics.
+    minReplicas: 0
+    maxReplicas: 0
     timeout: 30
     automountServiceAccountToken: false
     deploymentStrategy:
