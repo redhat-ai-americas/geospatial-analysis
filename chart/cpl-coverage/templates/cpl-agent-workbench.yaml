@@ -59,8 +59,11 @@ spec:
             # pip deps live on the PVC (installed with: pip install --target
             # /opt/app-root/src/.deps -r requirements.txt) so they survive pod
             # restarts; the image's ephemeral venv layer does not.
+            # .deps holds the preinstalled libs; the workspace root makes
+            # cpl_agent importable from the eval/ notebooks (kernels only get
+            # their own folder + PYTHONPATH, not the Jupyter root).
             - name: PYTHONPATH
-              value: /opt/app-root/src/.deps
+              value: /opt/app-root/src/.deps:/opt/app-root/src
             - name: MCP_URL
               value: http://cpl-coverage.cpl-coverage.svc.cluster.local:8000/mcp
             - name: MAAS_BASE_URL
