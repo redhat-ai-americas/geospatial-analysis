@@ -1,0 +1,52 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: '{"apiVersion":"argoproj.io/v1alpha1","kind":"Application","metadata":{"annotations":{},"name":"geospatial-analysis-cpl","namespace":"openshift-gitops"},"spec":{"destination":{"namespace":"cpl-coverage","server":"https://kubernetes.default.svc"},"ignoreDifferences":[{"group":"kubeflow.org","jqPathExpressions":[".spec.template.spec.containers[]
+      | select(.name == \"kube-rbac-proxy\")",".spec.template.spec.containers[].env[]
+      | select(.name | test(\"^(KF_PIPELINES_SSL_SA_CERTS|PIPELINES_SSL_SA_CERTS|GIT_SSL_CAINFO|PIP_CERT|REQUESTS_CA_BUNDLE|SSL_CERT_FILE|MLFLOW_)\"))",".spec.template.spec.containers[].volumeMounts[]
+      | select(.name | test(\"^(trusted-ca|runtime-images|elyra-dsp-details|kube-rbac-proxy)\"))",".spec.template.spec.volumes[]
+      | select(.name | test(\"^(trusted-ca|runtime-images|elyra-dsp-details|kube-rbac-proxy)\"))",".spec.template.spec.serviceAccountName"],"kind":"Notebook"},{"group":"","jsonPointers":["/imagePullSecrets","/secrets"],"kind":"ServiceAccount"}],"project":"default","source":{"helm":{"valueFiles":["values.yaml"]},"path":"chart/cpl-coverage","repoURL":"https://github.com/maladroitcat/geospatial-analysis.git","targetRevision":"geospatial_demo"},"syncPolicy":{"automated":{"prune":true,"selfHeal":true},"retry":{"backoff":{"duration":"30s","factor":2,"maxDuration":"5m"},"limit":5},"syncOptions":["CreateNamespace=true","ApplyOutOfSyncOnly=true","RespectIgnoreDifferences=true"]}}}
+
+      '
+  name: geospatial-analysis-cpl
+  namespace: openshift-gitops
+spec:
+  destination:
+    namespace: cpl-coverage
+    server: https://kubernetes.default.svc
+  ignoreDifferences:
+  - group: kubeflow.org
+    jqPathExpressions:
+    - .spec.template.spec.containers[] | select(.name == "kube-rbac-proxy")
+    - .spec.template.spec.containers[].env[] | select(.name | test("^(KF_PIPELINES_SSL_SA_CERTS|PIPELINES_SSL_SA_CERTS|GIT_SSL_CAINFO|PIP_CERT|REQUESTS_CA_BUNDLE|SSL_CERT_FILE|MLFLOW_)"))
+    - .spec.template.spec.containers[].volumeMounts[] | select(.name | test("^(trusted-ca|runtime-images|elyra-dsp-details|kube-rbac-proxy)"))
+    - .spec.template.spec.volumes[] | select(.name | test("^(trusted-ca|runtime-images|elyra-dsp-details|kube-rbac-proxy)"))
+    - .spec.template.spec.serviceAccountName
+    kind: Notebook
+  - jsonPointers:
+    - /imagePullSecrets
+    - /secrets
+    kind: ServiceAccount
+  project: default
+  source:
+    helm:
+      valueFiles:
+      - values.yaml
+    path: chart/cpl-coverage
+    repoURL: https://github.com/redhat-ai-americas/geospatial-analysis.git
+    targetRevision: rag-demo
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m
+      limit: 5
+    syncOptions:
+    - CreateNamespace=true
+    - ApplyOutOfSyncOnly=true
+    - RespectIgnoreDifferences=true
