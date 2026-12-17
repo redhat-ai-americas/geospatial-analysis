@@ -147,12 +147,12 @@ EOF
 #    https://github.com/ai-openshell/openshell/releases/download/v0.1.12/openshell-x86_64-unknown-linux-musl.tar.gz
 #    -> /opt/app-root/src/.deps/bin/openshell + PATH in ~/.bashrc
 
-# 4. Policies (workshop template rendered for our cluster) -> ConfigMap:
-#    render with __OCP_APPS_DOMAIN__=apps.ocp.rz2jl.sandbox3347.opentlc.com,
-#    maas host -> maas-gateway-route-openshift-ingress.apps.ocp.rz2jl.sandbox3347.opentlc.com,
-#    *.redhatworkshops.io -> *.apps.ocp.rz2jl.sandbox3347.opentlc.com
+# 4. Policies -> ConfigMap (use the checked-in files — do NOT re-render the
+#    workshop template; it lacks the opencode binary allowlist, see gotchas):
+#    chart/cpl-coverage/files/openshell-policies/{policy.yaml,policy-exfil-open.yaml}
 oc -n cpl-coverage create configmap openshell-provision \
-  --from-file=policy.yaml --from-file=policy-exfil-open.yaml
+  --from-file=policy.yaml=openshell-policies/policy.yaml \
+  --from-file=policy-exfil-open.yaml=openshell-policies/policy-exfil-open.yaml
 
 # 5. Provider (key from the charted secret; never printed):
 KEY=$(oc -n cpl-coverage get secret cpl-agent-maas -o jsonpath='{.data.MAAS_API_KEY}' | base64 -d)
@@ -184,10 +184,20 @@ openshell gateway add http://openshell:8080 --name openshift --local
 - **`inference set` does not exist in 0.1.12** — the workshop script warns and
   continues; OpenCode uses direct `OPENAI_BASE_URL` (the key is in the sandbox
   env; the gateway-side credential-injection story is a later-version feature).
+- **Per-binary allowlists are strict**: each endpoint group lists the binaries
+  allowed to use it. The workshop template whitelists curl/python3/uv/node —
+  **not opencode** (a bun binary, real path
+  `/usr/local/lib/node_modules/opencode-ai/bin/opencode.exe`). Symptom:
+  OpenCode's model calls hang forever ("can't reach api") while curl from the
+  same sandbox returns 200. A/B proof: `cp /usr/bin/curl /tmp/mycurl` — same
+  request, only the path differs — fails. The checked-in `policy.yaml` adds
+  `/usr/local/bin/opencode` + the real `.exe` path to the `litellm_maas`
+  group. If you add new agents, add their binaries too.
 - **MaaS token expiry**: model calls from the sandbox start returning 401
   (MaaS, not GitHub) — re-mint and `openshell provider update` the credential.
-- **Policy versioning**: every `policy set` bumps the version (demo leaves
-  version 3 = standard). Reset = `policy set --policy policy.yaml --wait`.
+- **Policy versioning**: every `policy set` bumps the version. The checked-in
+  `policy.yaml` (standard + opencode binaries) is the desired end state —
+  reset with `openshell policy set --policy policy.yaml --wait fedaura-opencode`.
 - **Sandbox delete/recreate** wipes the in-sandbox config (opencode.jsonc,
   .sandbox-init.sh) — re-upload after.
 - **Ex 10 dashboard page** is Dev Preview and flag-gated: needs the three
