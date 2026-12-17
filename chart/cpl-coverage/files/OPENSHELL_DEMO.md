@@ -23,13 +23,23 @@ operator is cluster-wide; everything else lives in `cpl-coverage`.
 | Policies | ConfigMap `openshell-provision` in `cpl-coverage`: `policy.yaml` (standard) + `policy-exfil-open.yaml` (identical but `api.github.com` read-write) — fetched with the workshop's `oc get configmap ... -o jsonpath=...` commands |
 | Provider | gateway-side provider `maas` (profile `provider-maas.yaml`, host = our MaaS route, credential = MaaS key from secret `cpl-agent-maas`) |
 | Sandbox | `default--fedaura-opencode` in `cpl-coverage` — pre-baked image `quay.io/rcarrata/agentic-harness-openshell:opencode-v1` (OpenCode 1.17.1 + Node + Python + mlflow plugin build), model = gemma via MaaS |
+| Dashboard Agents tab | OdhDashboardConfig flags `agentOps`/`agentsCatalog`/`agentConfigManagement` = true (live-only; the `agent-ops-ui` module itself ships with the platform, federation-config wired) |
 | OpenCode config | uploaded to `/sandbox/.config/opencode/opencode.jsonc` (provider `litellm` → our MaaS, model `gemma-4-26b-a4b-it-fp8`); env init at `/sandbox/.sandbox-init.sh`, auto-sourced by `.bashrc` |
 
 ## The workshop steps, as demoed
 
-**Ex 10 — see the sandbox.** The dashboard *AI hub → Agents* page is RHOAI-native
-UI (Dev Preview) and does not exist on our dashboard — substitute the terminal
-check, same object:
+**Ex 10 — see the sandbox.** The dashboard *AI hub → Agents* page (Dev Preview)
+IS available: the `agent-ops-ui` module ships with the platform and is gated by
+three OdhDashboardConfig flags that are NOT set by default:
+
+```sh
+oc -n redhat-ods-applications patch odhdashboardconfig odh-dashboard-config \
+  --type=merge -p '{"spec":{"dashboardConfig":{"agentConfigManagement":true,"agentOps":true,"agentsCatalog":true}}}'
+oc -n redhat-ods-applications rollout restart deploy/rhods-dashboard   # re-read flags
+```
+
+Hard-refresh the dashboard: *AI hub → Agents* lists `default--fedaura-opencode`
+(Sandboxed/Ready). Terminal check, same object:
 
 ```sh
 oc -n cpl-coverage get sandboxes.agents.x-k8s.io     # default--fedaura-opencode  True
@@ -107,6 +117,11 @@ new sandbox.
 # 1. Agent Sandbox operator (cluster-wide; idempotent):
 oc apply -f https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v0.5.4/sandbox-with-extensions.yaml
 
+# 1b. Dashboard Agents tab (Dev Preview; live-only, in redhat-ods-applications):
+oc -n redhat-ods-applications patch odhdashboardconfig odh-dashboard-config \
+  --type=merge -p '{"spec":{"dashboardConfig":{"agentConfigManagement":true,"agentOps":true,"agentsCatalog":true}}}'
+oc -n redhat-ods-applications rollout restart deploy/rhods-dashboard
+
 # 2. Gateway into the project (values: TLS off, no auth, SCC-safe):
 helm upgrade --install openshell oci://quay.io/ai-openshell/charts/openshell \
   --version 0.1.12 --namespace cpl-coverage \
@@ -175,8 +190,11 @@ openshell gateway add http://openshell:8080 --name openshift --local
   version 3 = standard). Reset = `policy set --policy policy.yaml --wait`.
 - **Sandbox delete/recreate** wipes the in-sandbox config (opencode.jsonc,
   .sandbox-init.sh) — re-upload after.
-- **Ex 10 dashboard page**: not replicable on RHOAI 3.5.2 (no Agents flag in
-  DSC dashboardConfig) — the terminal check is the substitute; narrate it.
+- **Ex 10 dashboard page** is Dev Preview and flag-gated: needs the three
+  OdhDashboardConfig flags (see Ex 10). Live-only in `redhat-ods-applications`
+  (not in our chart) — re-apply after a rebuild. Verified 2026-12-17: patch
+  survives operator reconciliation, `agent-ops-ui` deploy 1/1, federation
+  config has the `agentOps` module wired (like `evalHub`).
 - **MLflow tracing** from the sandbox (workshop's `@mlflow/opencode` plugin,
   mlflow#23927 workspace-header fix baked in the image) is available but not
   wired — optional follow-up (needs OCP token + MLFLOW_WORKSPACE env).
