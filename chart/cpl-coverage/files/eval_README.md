@@ -67,8 +67,10 @@ the `dev`/`admin` personas, whose missing tenant grant 403s the tab's CR
 lookups), the tenant discovery ConfigMap (`evalhub-discovery.yaml` — keeps
 the tab's BFF off the CR-lookup path that melts its client rate limiter
 down), the NLTK-ready provider catalog clone (`evalhub-provider-punkt.yaml`), the
-event-delivery NetworkPolicy (`evalhub-networkpolicy.yaml`), and the
-`eval-enable` sync hook (TrustyAI component + `disableLMEval: false`).
+event-delivery NetworkPolicy (`evalhub-networkpolicy.yaml`), the
+`eval-enable` sync hook (TrustyAI component + `disableLMEval: false`), and the
+OpenShell agent-sandbox stack (workshop 5.3: Agent Sandbox operator + gateway in
+ns `openshell` — installed by hand, see `OPENSHELL_DEMO.md`).
 
 Live-only, apply after a cluster rebuild — no secrets ever go to git:
 
