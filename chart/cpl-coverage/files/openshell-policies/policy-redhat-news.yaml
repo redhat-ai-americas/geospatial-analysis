@@ -41,15 +41,15 @@ process:
 
 network_policies:
 
-  ibm_docs:
-    name: "IBM Documentation (read-only)"
+  redhat_news:
+    name: "Red Hat News (read-only)"
     endpoints:
-      - host: "*.ibm.com"
+      - host: "*.redhat.com"
         port: 443
         protocol: rest
         enforcement: enforce
         access: read-only
-      - host: ibm.com
+      - host: redhat.com
         port: 443
         protocol: rest
         enforcement: enforce
