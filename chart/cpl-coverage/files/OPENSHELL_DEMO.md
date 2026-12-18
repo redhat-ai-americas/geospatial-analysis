@@ -20,7 +20,7 @@ operator is cluster-wide; everything else lives in `cpl-coverage`.
 | SAs / SCC | `openshell`, `openshell-sandbox`, `openshell-certgen` — granted `privileged` SCC (workshop hardening step) |
 | Route | `openshell-gw-cpl-coverage.apps.ocp.rz2jl.sandbox3347.opentlc.com` (edge) — used with `oc port-forward svc/openshell 18099:8080` for admin access from a laptop |
 | CLI | `openshell` v0.1.12 in the workbench at `/opt/app-root/src/.deps/bin` (PVC, checksum-verified) and in `~/bin` on the demo Mac |
-| Policies | ConfigMap `openshell-provision` in `cpl-coverage`: `policy.yaml` (standard) + `policy-exfil-open.yaml` (identical but `api.github.com` read-write) — fetched with the workshop's `oc get configmap ... -o jsonpath=...` commands |
+| Policies | ConfigMap `openshell-provision` in `cpl-coverage`: `policy.yaml` (standard) + `policy-exfil-open.yaml` (identical but `api.github.com` read-write) + `policy-ibm-docs.yaml` (standard + read-only `*.ibm.com` group — the Ex 14 closer) — fetched with the workshop's `oc get configmap ... -o jsonpath=...` commands |
 | Provider | gateway-side provider `maas` (profile `provider-maas.yaml`, host = our MaaS route, credential = MaaS key from secret `cpl-agent-maas`) |
 | Sandbox | `default--fedaura-opencode` in `cpl-coverage` — pre-baked image `quay.io/rcarrata/agentic-harness-openshell:opencode-v1` (OpenCode 1.17.1 + Node + Python + mlflow plugin build), model = gemma via MaaS |
 | Dashboard Agents tab | OdhDashboardConfig flags `agentOps`/`agentsCatalog`/`agentConfigManagement` = true (live-only; the `agent-ops-ui` module itself ships with the platform, federation-config wired) |
@@ -111,6 +111,23 @@ Filesystem: `/usr /lib /bin /etc /opt ...` read-only; `/sandbox /workspace /tmp
 (`read_only path '/app' cannot be removed on a live sandbox`) — removing needs a
 new sandbox.
 
+**Ex 14 closing beat — add your own policy (IBM docs), pre-staged:**
+`policy-ibm-docs.yaml` = standard policy + one new `ibm_docs` group (read-only
+`*.ibm.com` / `ibm.com`; binaries curl/node/opencode). It is in the workbench
+home (`/opt/app-root/src/policy-ibm-docs.yaml`), in the CM, and in git
+(`openshell-policies/policy-ibm-docs.yaml`). Choreography:
+
+1. Sandbox TTY (from Ex 11) — request fails, nothing leaves:
+   `curl -s --max-time 15 -o /dev/null -w '%{http_code}\n' https://www.ibm.com/docs` → `000`
+2. Workbench terminal — apply YOUR policy (hot-load, agent never restarts):
+   `openshell policy set --policy policy-ibm-docs.yaml --wait fedaura-opencode`
+3. Sandbox TTY — same request now reads the docs:
+   `curl -sL -o /dev/null -w '%{http_code}\n' https://www.ibm.com/docs` → `200`
+
+It is read-only: a POST to ibm.com is still denied — pairs with the GitHub
+lesson. Reset after the demo:
+`openshell policy set --policy policy.yaml --wait fedaura-opencode`.
+
 ## Rebuild steps (after a cluster rebuild)
 
 ```sh
@@ -149,10 +166,11 @@ EOF
 
 # 4. Policies -> ConfigMap (use the checked-in files — do NOT re-render the
 #    workshop template; it lacks the opencode binary allowlist, see gotchas):
-#    chart/cpl-coverage/files/openshell-policies/{policy.yaml,policy-exfil-open.yaml}
+#    chart/cpl-coverage/files/openshell-policies/{policy.yaml,policy-exfil-open.yaml,policy-ibm-docs.yaml}
 oc -n cpl-coverage create configmap openshell-provision \
   --from-file=policy.yaml=openshell-policies/policy.yaml \
-  --from-file=policy-exfil-open.yaml=openshell-policies/policy-exfil-open.yaml
+  --from-file=policy-exfil-open.yaml=openshell-policies/policy-exfil-open.yaml \
+  --from-file=policy-ibm-docs.yaml=openshell-policies/policy-ibm-docs.yaml
 
 # 5. Provider (key from the charted secret; never printed):
 KEY=$(oc -n cpl-coverage get secret cpl-agent-maas -o jsonpath='{.data.MAAS_API_KEY}' | base64 -d)
