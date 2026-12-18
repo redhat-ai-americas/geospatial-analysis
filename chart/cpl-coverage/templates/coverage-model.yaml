@@ -1,0 +1,128 @@
+# Coverage-model serving stack (cov-1): the xgboost model the MCP server calls
+# via MODEL_ENDPOINT/MODEL_NAME (mcp-server/server.py). The KServe/ODH operator
+# auto-generates the predictor Deployment, Route, and per-ISVC RBAC/metrics
+# ConfigMaps from the InferenceService - only ServingRuntime + ISVC are charted.
+#
+# The double-brace strings inside the ServingRuntime are KServe's own
+# placeholders (expanded per-pod by the controller; verified:
+# MLSERVER_MODEL_IMPLEMENTATION resolves to mlserver_xgboost.XGBoostModel).
+# Helm-escaped to pass through.
+---
+apiVersion: serving.kserve.io/v1alpha1
+kind: ServingRuntime
+metadata:
+  name: coverage-model
+  labels:
+    opendatahub.io/dashboard: "true"
+{{- include "cpl-coverage.labels" . | nindent 4 }}
+spec:
+  annotations:
+    monitoring.opendatahub.io/scrape: "true"
+    opendatahub.io/kserve-runtime: "mlserver"
+    prometheus.io/path: "/metrics"
+    prometheus.io/port: "8082"
+  multiModel: false
+  protocolVersions:
+    - v2
+  supportedModelFormats:
+    - { name: sklearn, version: "0" }
+    - { name: sklearn, version: "1" }
+    - { name: xgboost, version: "1" }
+    - { name: xgboost, version: "2" }
+    - { name: lightgbm, version: "3" }
+    - { name: lightgbm, version: "4" }
+    - { name: onnx, version: "1" }
+  containers:
+    - name: kserve-container
+      image: registry.redhat.io/rhoai/odh-mlserver-rhel9@sha256:00e7adb823dc1edb2c3dc1f51dfa5a8745876c7756cbcaae5c118f4fd9ecbaa0
+      ports:
+        - { containerPort: 8080, protocol: TCP }
+      env:
+        - name: MLSERVER_MODEL_IMPLEMENTATION
+          value: '{{"{{.Labels.modelClass}}"}}'
+        - name: MLSERVER_HTTP_PORT
+          value: "8080"
+        - name: MLSERVER_MODELS_DIR
+          value: /mnt/models
+      resources:
+        requests:
+          cpu: "1"
+          memory: 2Gi
+        limits:
+          cpu: "2"
+          memory: 4Gi
+      livenessProbe:
+        httpGet:
+          path: /v2/models/{{"{{.Name}}"}}/ready
+          port: 8080
+        initialDelaySeconds: 20
+        periodSeconds: 10
+        timeoutSeconds: 5
+        failureThreshold: 6
+      readinessProbe:
+        httpGet:
+          path: /v2/models/{{"{{.Name}}"}}/ready
+          port: 8080
+        initialDelaySeconds: 5
+        periodSeconds: 5
+        timeoutSeconds: 5
+        failureThreshold: 3
+      startupProbe:
+        exec:
+          command:
+            - /bin/sh
+            - -c
+            - '[ -n "$(ls -A /mnt/models 2>/dev/null)" ]'
+        initialDelaySeconds: 1
+        periodSeconds: 1
+        failureThreshold: 1
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+        privileged: false
+        runAsNonRoot: true
+---
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: {{ .Values.mcpServer.modelName }}
+  labels:
+    networking.kserve.io/visibility: exposed
+    opendatahub.io/dashboard: "true"
+  annotations:
+    modelFormat: xgboost
+    opendatahub.io/connection-path: models/coverage-model/
+    opendatahub.io/connections: cpl-s3
+    opendatahub.io/model-type: predictive
+    openshift.io/display-name: {{ .Values.mcpServer.modelName }}
+    security.opendatahub.io/enable-auth: "true"
+    serving.kserve.io/deploymentMode: Standard
+  finalizers:
+    - inferenceservice.finalizers
+    - odh.inferenceservice.finalizers
+spec:
+  predictor:
+    automountServiceAccountToken: false
+    deploymentStrategy:
+      type: RollingUpdate
+    minReplicas: 1
+    maxReplicas: 1
+    timeout: 30
+    serviceAccountName: cpl-s3-sa
+    model:
+      modelFormat:
+        name: xgboost
+        version: "1"
+      name: ""
+      runtime: coverage-model
+      resources:
+        requests:
+          cpu: "2"
+          memory: 4Gi
+        limits:
+          cpu: "2"
+          memory: 4Gi
+      storage:
+        key: cpl-s3
+        path: models/coverage-model/

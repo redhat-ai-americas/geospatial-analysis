@@ -1,0 +1,26 @@
+# Workshop hardening step: privileged SCC for the OpenShell SAs. NOTE (audit
+# 2026-12-17): these grants were found ABSENT from the live cluster even though
+# the sandbox pod runs - whatever removed them, ArgoCD selfHeal now re-applies
+# them if they vanish again. The sandbox pods do not currently require
+# privileged, but the workshop adds it deliberately and pods created at rebuild
+# time have not been proven to start without it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cpl-coverage-openshell-privileged-scc
+  labels:
+{{- include "cpl-coverage.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:privileged
+subjects:
+  - kind: ServiceAccount
+    name: openshell
+    namespace: {{ .Release.Namespace }}
+  - kind: ServiceAccount
+    name: openshell-sandbox
+    namespace: {{ .Release.Namespace }}
+  - kind: ServiceAccount
+    name: openshell-certgen
+    namespace: {{ .Release.Namespace }}

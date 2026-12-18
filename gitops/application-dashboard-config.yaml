@@ -1,0 +1,30 @@
+# Second ArgoCD Application: platform-layer config that lives OUTSIDE the
+# cpl-coverage namespace (the main app only manages cpl-coverage).
+# One-time bootstrap: oc apply -f gitops/application-dashboard-config.yaml
+# (after that, ArgoCD keeps it synced like the main app).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: geospatial-analysis-dashboard
+  namespace: openshift-gitops
+spec:
+  project: default
+  destination:
+    namespace: redhat-ods-applications
+    server: https://kubernetes.default.svc
+  source:
+    repoURL: https://github.com/redhat-ai-americas/geospatial-analysis.git
+    targetRevision: rag-demo
+    path: gitops/dashboard-config
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m
+      limit: 5
+    syncOptions:
+      - RespectIgnoreDifferences=true

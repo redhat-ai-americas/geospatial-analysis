@@ -1,17 +1,10 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  annotations:
-    kubectl.kubernetes.io/last-applied-configuration: '{"apiVersion":"argoproj.io/v1alpha1","kind":"Application","metadata":{"annotations":{},"name":"geospatial-analysis-cpl","namespace":"openshift-gitops"},"spec":{"destination":{"namespace":"cpl-coverage","server":"https://kubernetes.default.svc"},"ignoreDifferences":[{"group":"kubeflow.org","jqPathExpressions":[".spec.template.spec.containers[]
-      | select(.name == \"kube-rbac-proxy\")",".spec.template.spec.containers[].env[]
-      | select(.name | test(\"^(KF_PIPELINES_SSL_SA_CERTS|PIPELINES_SSL_SA_CERTS|GIT_SSL_CAINFO|PIP_CERT|REQUESTS_CA_BUNDLE|SSL_CERT_FILE|MLFLOW_)\"))",".spec.template.spec.containers[].volumeMounts[]
-      | select(.name | test(\"^(trusted-ca|runtime-images|elyra-dsp-details|kube-rbac-proxy)\"))",".spec.template.spec.volumes[]
-      | select(.name | test(\"^(trusted-ca|runtime-images|elyra-dsp-details|kube-rbac-proxy)\"))",".spec.template.spec.serviceAccountName"],"kind":"Notebook"},{"group":"","jsonPointers":["/imagePullSecrets","/secrets"],"kind":"ServiceAccount"}],"project":"default","source":{"helm":{"valueFiles":["values.yaml"]},"path":"chart/cpl-coverage","repoURL":"https://github.com/maladroitcat/geospatial-analysis.git","targetRevision":"geospatial_demo"},"syncPolicy":{"automated":{"prune":true,"selfHeal":true},"retry":{"backoff":{"duration":"30s","factor":2,"maxDuration":"5m"},"limit":5},"syncOptions":["CreateNamespace=true","ApplyOutOfSyncOnly=true","RespectIgnoreDifferences=true"]}}}
-
-      '
   name: geospatial-analysis-cpl
   namespace: openshift-gitops
 spec:
+  project: default
   destination:
     namespace: cpl-coverage
     server: https://kubernetes.default.svc
@@ -28,14 +21,36 @@ spec:
     - /imagePullSecrets
     - /secrets
     kind: ServiceAccount
-  project: default
-  source:
+  - group: serving.kserve.io
+    kind: InferenceService
+    jqPathExpressions:
+    # The ODH model controller stamps a per-reconcile resource version here;
+    # without this ignore, selfHeal fights the operator.
+    - .metadata.annotations."opendatahub.io/hardware-profile-resource-version"
+  # Source 1: our chart (workbenches, gemma, evalhub, MCP, cov-1, OpenShell
+  # route/CM/SCC). Source 2: the upstream OpenShell gateway chart, adopting the
+  # existing "openshell" release (values mirror the CLI install exactly).
+  sources:
+  - path: chart/cpl-coverage
+    repoURL: https://github.com/redhat-ai-americas/geospatial-analysis.git
+    targetRevision: rag-demo
     helm:
       valueFiles:
       - values.yaml
-    path: chart/cpl-coverage
-    repoURL: https://github.com/redhat-ai-americas/geospatial-analysis.git
-    targetRevision: rag-demo
+  - repoURL: oci://quay.io/ai-openshell/charts/openshell
+    chart: openshell
+    targetRevision: 0.1.12
+    helm:
+      releaseName: openshell
+      values: |
+        server:
+          disableTls: true
+          auth:
+            allowUnauthenticatedUsers: true
+        podSecurityContext:
+          fsGroup: null
+        securityContext:
+          runAsUser: null
   syncPolicy:
     automated:
       prune: true
@@ -47,6 +62,6 @@ spec:
         maxDuration: 5m
       limit: 5
     syncOptions:
-    - CreateNamespace=true
-    - ApplyOutOfSyncOnly=true
-    - RespectIgnoreDifferences=true
+      - CreateNamespace=true
+      - ApplyOutOfSyncOnly=true
+      - RespectIgnoreDifferences=true

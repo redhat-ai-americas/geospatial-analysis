@@ -1,0 +1,16 @@
+# The workshop's per-project policy ConfigMap (Ex 12/13 fetch-from-CM flow).
+# Files are the checked-in, A/B-verified versions - do NOT re-render the
+# workshop template (it lacks the opencode binary allowlist, see OPENSHELL_DEMO.md).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openshell-provision
+  labels:
+{{- include "cpl-coverage.labels" . | nindent 4 }}
+data:
+  policy.yaml: |-
+{{ .Files.Get "files/openshell-policies/policy.yaml" | indent 4 }}
+  policy-exfil-open.yaml: |-
+{{ .Files.Get "files/openshell-policies/policy-exfil-open.yaml" | indent 4 }}
+  policy-redhat-news.yaml: |-
+{{ .Files.Get "files/openshell-policies/policy-redhat-news.yaml" | indent 4 }}

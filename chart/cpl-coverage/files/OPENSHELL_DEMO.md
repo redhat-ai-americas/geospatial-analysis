@@ -26,6 +26,21 @@ operator is cluster-wide; everything else lives in `cpl-coverage`.
 | Dashboard Agents tab | OdhDashboardConfig flags `agentOps`/`agentsCatalog`/`agentConfigManagement` = true (live-only; the `agent-ops-ui` module itself ships with the platform, federation-config wired) |
 | OpenCode config | uploaded to `/sandbox/.config/opencode/opencode.jsonc` (provider `litellm` → our MaaS, model `gemma-4-26b-a4b-it-fp8`); env init at `/sandbox/.sandbox-init.sh`, auto-sourced by `.bashrc` |
 
+## Stickiness (what survives a cluster rebuild)
+
+Stop/start (hibernate): everything survives - etcd lives on EBS, including the
+live-only pieces below. Rebuild (fresh cluster): only the charted list returns;
+the rest needs `files/rebuild-openshell.sh`.
+
+| Piece | Managed by |
+|---|---|
+| Gateway release (upstream chart v0.1.12, values mirrored from the CLI install) | ArgoCD app `geospatial-analysis-cpl` source 2 (OCI, helm release `openshell`) |
+| `openshell-gw` route, `openshell-provision` CM (3 policies), privileged SCC grants | charted: `templates/openshell-{route,provision,scc}.yaml` |
+| cov-1 ISVC + `coverage-model` ServingRuntime (the MCP server's model endpoint) | charted: `templates/coverage-model.yaml` |
+| Dashboard Agents flags (OdhDashboardConfig) | ArgoCD app `geospatial-analysis-dashboard` → `gitops/dashboard-config/` (bootstrap once: `oc apply -f gitops/application-dashboard-config.yaml`) |
+| agent-sandbox operator, MaaS-key secrets, gateway-side provider, workbench CLI, sandbox + in-sandbox config | `files/rebuild-openshell.sh` (requires `export MAAS_API_KEY=...`, never committed) |
+| pgvector vectors, OGX model cache, workbench PVC data | data plane: re-ingest / re-pull at boot / re-seed |
+
 ## The workshop steps, as demoed
 
 **Ex 10 — see the sandbox.** The dashboard *AI hub → Agents* page (Dev Preview)
@@ -130,6 +145,21 @@ lesson. Reset after the demo:
 `openshell policy set --policy policy.yaml --wait fedaura-opencode`.
 
 ## Rebuild steps (after a cluster rebuild)
+
+**Shortcut:** run `chart/cpl-coverage/files/rebuild-openshell.sh` — it performs
+everything that cannot be charted (operator, secrets, provider registration,
+workbench CLI, sandbox + config uploads) and verifies the result. Steps 2–4
+below are already ArgoCD-managed (gateway chart via source 2, route, policy CM,
+SCC grants arrive on app sync; dashboard flags via the second Application), so
+on a rebuilt cluster they need no manual action beyond ArgoCD bootstrapping
+itself and the two Applications:
+
+```sh
+oc apply -f chart/cpl-coverage/files/argocd-app-geospatial-analysis-cpl.yaml
+oc apply -f gitops/application-dashboard-config.yaml
+```
+
+Manual reference for what the script automates:
 
 ```sh
 # 1. Agent Sandbox operator (cluster-wide; idempotent):

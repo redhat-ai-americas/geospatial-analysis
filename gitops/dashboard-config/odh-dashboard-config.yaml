@@ -1,0 +1,31 @@
+# Full OdhDashboardConfig incl. the Dev Preview agent flags (AI hub -> Agents).
+# Without agentConfigManagement/agentOps/agentsCatalog the Agents tab is hidden.
+# Managed by ArgoCD app "geospatial-analysis-dashboard" (this directory) so the
+# flags survive operator reconciliation AND cluster rebuilds.
+apiVersion: opendatahub.io/v1alpha
+kind: OdhDashboardConfig
+metadata:
+  name: odh-dashboard-config
+  labels:
+    app: rhods-dashboard
+    app.kubernetes.io/part-of: rhods-dashboard
+    app.opendatahub.io/rhods-dashboard: "true"
+    platform.opendatahub.io/part-of: dashboard
+spec:
+  dashboardConfig:
+    agentConfigManagement: true
+    agentOps: true
+    agentsCatalog: true
+    automl: true
+    autorag: true
+    disableLMEval: false
+    disableTracking: false
+    genAiStudio: true
+    mcpCatalog: true
+    promptManagement: true
+  hardwareProfileOrder: []
+  notebookController:
+    enabled: true
+    notebookNamespace: rhods-notebooks
+    pvcSize: 20Gi
+  templateOrder: []
